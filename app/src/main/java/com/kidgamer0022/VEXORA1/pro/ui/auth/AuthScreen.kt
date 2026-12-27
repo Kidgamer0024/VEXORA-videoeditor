@@ -116,6 +116,14 @@ internal fun ensureFirebaseInitialized(context: Context): Boolean {
 internal const val EXPECTED_FIREBASE_SHA1_COLON =
     "CB:68:5A:E7:4D:38:97:CF:9A:4F:C5:A1:7A:1A:4F:3E:29:DF:BA:C0"
 
+internal const val GITHUB_CI_FIREBASE_SHA1_COLON =
+    "4E:39:71:1E:C4:5C:DB:29:2C:FA:49:C6:54:20:53:89:CC:5F:B4:72"
+
+internal val REGISTERED_FIREBASE_SHA1_COLONS = setOf(
+    GITHUB_CI_FIREBASE_SHA1_COLON,
+    EXPECTED_FIREBASE_SHA1_COLON
+)
+
 @Suppress("DEPRECATION")
 internal fun readInstalledSigningSha1(context: Context): String? {
     return runCatching {
@@ -154,8 +162,8 @@ internal fun formatCertificateHashErrorMessage(
     return when {
         installedSha1 == null ->
             "$msg (Could not read installed APK SHA-1 fingerprint. Ensure DEBUG_KEYSTORE_BASE64 is set in GitHub Secrets.)"
-        !installedSha1.equals(EXPECTED_FIREBASE_SHA1_COLON, ignoreCase = true) ->
-            "APK signing mismatch: this APK was signed with $installedSha1 instead of $EXPECTED_FIREBASE_SHA1_COLON. Add DEBUG_KEYSTORE_BASE64 to GitHub Secrets and rebuild, or tap \"Continue without signing in\"."
+        REGISTERED_FIREBASE_SHA1_COLONS.none { it.equals(installedSha1, ignoreCase = true) } ->
+            "APK signing mismatch: this APK was signed with $installedSha1 instead of $GITHUB_CI_FIREBASE_SHA1_COLON (or $EXPECTED_FIREBASE_SHA1_COLON). Add $installedSha1 to com.kidgamer0022.VEXORA1.pro in Firebase Console (and wait 5–10 min), or set DEBUG_KEYSTORE_BASE64 in GitHub Secrets and rebuild. Raw error: ${msg.ifBlank { "unknown" }}"
         else ->
             "$msg (Installed APK SHA-1 matches $installedSha1 — verify Firebase backend provisioning or tap \"Continue without signing in\".)"
     }
