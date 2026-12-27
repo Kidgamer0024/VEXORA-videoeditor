@@ -10,15 +10,15 @@ plugins {
 }
 
 android {
-  namespace = "com.kidgamer0022.VEXORA1.vfx.pro"
+  namespace = "com.kidgamer0022.VEXORA1.pro"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.kidgamer0022.VEXORA1.vfx.pro"
+    applicationId = "com.kidgamer0022.VEXORA1.pro"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.51"
+    versionCode = 3
+    versionName = "1.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
