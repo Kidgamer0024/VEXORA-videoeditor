@@ -324,6 +324,8 @@ fun ColorGradingMainPanel(
             }
             GradingSubTab.LUTS -> {
                 LutPresetsView(
+                    settings = liveSettings,
+                    onUpdateSettings = onUpdateSettings,
                     activePreset = liveSettings.lutPreset,
                     intensity = liveSettings.lutIntensity,
                     onSelectPreset = { preset -> onUpdateSettings(liveSettings.copy(lutPreset = preset)) },
@@ -534,6 +536,8 @@ private fun PrimarySliderRow(
 
 @Composable
 private fun LutPresetsView(
+    settings: ColorGradingSettings,
+    onUpdateSettings: (ColorGradingSettings) -> Unit,
     activePreset: LutPreset,
     intensity: Float,
     onSelectPreset: (LutPreset) -> Unit,
@@ -546,7 +550,8 @@ private fun LutPresetsView(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(10.dp)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Intensity Slider
         Row(
@@ -636,5 +641,10 @@ private fun LutPresetsView(
                 }
             }
         }
+
+        ColorScienceLutSection(
+            settings = settings,
+            onUpdateSettings = onUpdateSettings
+        )
     }
 }

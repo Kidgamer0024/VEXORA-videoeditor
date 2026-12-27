@@ -17,8 +17,8 @@ android {
     applicationId = "com.kidgamer0022.VEXORA1.pro"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.62"
+    versionCode = 5
+    versionName = "1.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

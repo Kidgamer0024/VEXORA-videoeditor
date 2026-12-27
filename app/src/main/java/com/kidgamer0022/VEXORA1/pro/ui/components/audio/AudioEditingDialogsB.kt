@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kidgamer0022.VEXORA1.pro.engine.AudioAnalysisEngine
 import com.kidgamer0022.VEXORA1.pro.model.AudioEnvelopePoint
 import com.kidgamer0022.VEXORA1.pro.model.AudioProcessingConfig
 import com.kidgamer0022.VEXORA1.pro.model.BeatVisualizerConfig
@@ -110,6 +111,51 @@ fun AudioNoiseGateDialog(
             }
             drawLine(palette.danger, Offset(0f, midY - gateOffset), Offset(size.width, midY - gateOffset), strokeWidth = 1.5.dp.toPx())
             drawLine(palette.danger, Offset(0f, midY + gateOffset), Offset(size.width, midY + gateOffset), strokeWidth = 1.5.dp.toPx())
+        }
+
+        val loudness = remember(clip.waveformSamples) {
+            AudioAnalysisEngine.analyzeLoudness(clip.waveformSamples)
+        }
+        Surface(
+            color = palette.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, if (loudness.clippingRisk) palette.danger else palette.border),
+            modifier = Modifier.fillMaxWidth().testTag("audio_loudness_meter_card")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = String.format(Locale.US, "RMS %.1f • Peak %.1f dB", loudness.rmsDbfs, loudness.peakDbfs),
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (loudness.clippingRisk) {
+                        "Clip Risk"
+                    } else {
+                        String.format(Locale.US, "~%.1f LUFS", loudness.approxLufs)
+                    },
+                    color = if (loudness.clippingRisk) palette.danger else palette.accentPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(AudioAnalysisEngine.dialogueGatePresets, key = { it.id }) { preset ->
+                ToolSelectableChip(
+                    label = preset.label,
+                    selected = kotlin.math.abs(thresholdDb - preset.thresholdDb) < 1f,
+                    onClick = {
+                        thresholdDb = preset.thresholdDb
+                        reduction = preset.reduction
+                    }
+                )
+            }
         }
 
         ToolSliderRow("Threshold", thresholdDb, -60f..-10f, String.format(Locale.US, "%.0fdB", thresholdDb), "gate_thresh_slider") { thresholdDb = it }

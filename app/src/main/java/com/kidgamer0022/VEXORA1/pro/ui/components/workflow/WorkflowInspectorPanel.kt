@@ -68,8 +68,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kidgamer0022.VEXORA1.pro.data.local.ProjectJsonCodec
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectAssetCategory
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectAssetScanner
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectGraphEngine
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectTemplatesCatalog
 import com.kidgamer0022.VEXORA1.pro.model.Project
 import com.kidgamer0022.VEXORA1.pro.model.ProjectDiagnostics
@@ -77,6 +79,7 @@ import com.kidgamer0022.VEXORA1.pro.ui.EditorViewModel
 import com.kidgamer0022.VEXORA1.pro.ui.components.ActiveFocusedTool
 import com.kidgamer0022.VEXORA1.pro.ui.theme.studioPalette
 import com.kidgamer0022.VEXORA1.pro.ui.theme.studioUiConfig
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,6 +126,16 @@ fun WorkflowInspectorPanel(
     val duplicateGroups = remember(project) { ProjectDiagnostics.findDuplicateClips(project) }
     val duplicateCount = remember(duplicateGroups) { duplicateGroups.sumOf { (it.clipIds.size - 1).coerceAtLeast(0) } }
     val projectWarnings = remember(project) { ProjectDiagnostics.validateProjectWarnings(project) }
+    val dependencySummary = remember(project) { ProjectGraphEngine.buildDependencyGraph(project) }
+    val latestSnapshotDiff = remember(project, versions.firstOrNull()?.id) {
+        val snap = versions.firstOrNull() ?: return@remember null
+        runCatching {
+            val file = File(snap.filePath)
+            if (!file.exists()) return@runCatching null
+            val decoded = ProjectJsonCodec.decode(file.readText()) ?: return@runCatching null
+            ProjectGraphEngine.diffProjects(decoded, project)
+        }.getOrNull()
+    }
     var showBatchRenameDialog by remember { mutableStateOf(false) }
     var batchPrefixInput by remember { mutableStateOf("Scene") }
     var tagInput by remember(selectedClip?.id, selectedClip?.tags) {
@@ -192,6 +205,16 @@ fun WorkflowInspectorPanel(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (latestSnapshotDiff != null) {
+                Text(
+                    text = "Diff vs latest: ${latestSnapshotDiff.summary}",
+                    color = palette.accentPrimary,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -451,6 +474,18 @@ fun WorkflowInspectorPanel(
                 WorkflowMiniStat("Aud", "$audioCount", palette.accentTertiary, Modifier.weight(1f))
                 WorkflowMiniStat("3D", "$model3dCount", Color(0xFF40C4FFL), Modifier.weight(1f))
             }
+            Text(
+                text = buildString {
+                    append("Deps: ${dependencySummary.sharedAssetCount} shared • ${dependencySummary.emptyTrackCount} empty track(s)")
+                    if (dependencySummary.hotspotClipTitle != null && dependencySummary.hotspotEffectCount > 0) {
+                        append(" • Hotspot: ${dependencySummary.hotspotClipTitle} (${dependencySummary.hotspotEffectCount} FX)")
+                    }
+                },
+                color = palette.textSecondary,
+                fontSize = 9.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             OutlinedButton(
                 onClick = { onOpenFocusedTool(ActiveFocusedTool.ASSET_MANAGER) },
                 shape = uiConfig.buttonShape,
@@ -655,6 +690,9 @@ fun WorkflowInspectorPanel(
                 }
             }
         }
+
+        // 7. Integrity, Cache Budget & Verified Backup
+        WorkflowIntegrityCard(project = project)
     }
 
     if (showBatchRenameDialog) {

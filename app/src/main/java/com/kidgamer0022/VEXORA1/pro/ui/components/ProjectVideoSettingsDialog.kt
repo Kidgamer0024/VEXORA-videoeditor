@@ -47,8 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import android.app.ActivityManager
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import com.kidgamer0022.VEXORA1.pro.R
 import com.kidgamer0022.VEXORA1.pro.engine.CanvasSnapHelper
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectGraphEngine
 import com.kidgamer0022.VEXORA1.pro.model.AspectRatio
 import com.kidgamer0022.VEXORA1.pro.model.ExportResolution
 import com.kidgamer0022.VEXORA1.pro.model.FrameRate
@@ -309,6 +313,69 @@ fun ProjectVideoSettingsDialog(
                                     text = label,
                                     color = palette.textPrimary,
                                     fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val ctx = LocalContext.current
+                val activeFxCount = remember(project) {
+                    project.tracks.flatMap { it.clips }.sumOf { c -> c.effects.count { it.isEnabled } }
+                }
+                val memInfo = remember(ctx) {
+                    val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+                }
+                val adaptiveProfile = remember(selectedResolution, selectedFrameRate, activeFxCount, memInfo) {
+                    ProjectGraphEngine.recommendAdaptivePreview(
+                        resolution = selectedResolution,
+                        frameRate = selectedFrameRate,
+                        activeEffectCount = activeFxCount,
+                        availableRamMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(1024L),
+                        isLowMemory = memInfo.lowMemory
+                    )
+                }
+                Surface(
+                    color = palette.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("adaptive_preview_advisor_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Adaptive Preview: ${adaptiveProfile.label}",
+                            color = palette.accentPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${adaptiveProfile.rationale} Cache: ${adaptiveProfile.cacheBudgetMb} MB.",
+                            color = palette.textSecondary,
+                            fontSize = 10.sp
+                        )
+                        if (adaptiveProfile.recommendedResolution != selectedResolution ||
+                            adaptiveProfile.recommendedFps != selectedFrameRate
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedResolution = adaptiveProfile.recommendedResolution
+                                    selectedFrameRate = adaptiveProfile.recommendedFps
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("apply_adaptive_profile_button")
+                            ) {
+                                Text(
+                                    text = "Apply ${adaptiveProfile.recommendedResolution.label} • ${adaptiveProfile.recommendedFps.fps} FPS",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }

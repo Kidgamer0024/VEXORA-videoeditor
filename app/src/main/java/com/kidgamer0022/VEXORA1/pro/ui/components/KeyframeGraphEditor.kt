@@ -1409,5 +1409,33 @@ fun KeyframeGraphEditor(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 7. Expression Scripting & Procedural Curve Math (v1.7)
+        KeyframeExpressionPanel(
+            clipDurationMs = clipDuration,
+            relTimeMs = relTime,
+            baseValue = currentValue,
+            onApplyEasingPreset = { presetEasing ->
+                useBreakpointMode = false
+                val b = easingToBezier(presetEasing)
+                p1x = b.p1x
+                p1y = b.p1y
+                p2x = b.p2x
+                p2y = b.p2y
+                if (segmentKeyframe != null) {
+                    applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, presetEasing)
+                }
+            },
+            onApplyEvaluatedValue = { computed ->
+                val clamped = effectiveProperty.sanitizeValue(computed)
+                when {
+                    isMoveMode -> onUpdateMoveValues(clamped, currentPosY)
+                    isPivotMode -> onUpdatePivotValues(clamped, currentPosY)
+                    else -> onUpdateValue(effectiveProperty, clamped)
+                }
+            }
+        )
     }
 }

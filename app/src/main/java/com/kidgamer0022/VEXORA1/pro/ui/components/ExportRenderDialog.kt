@@ -74,6 +74,7 @@ import androidx.compose.ui.window.Dialog
 import com.kidgamer0022.VEXORA1.pro.R
 import com.kidgamer0022.VEXORA1.pro.engine.ExportNotificationHelper
 import com.kidgamer0022.VEXORA1.pro.engine.ExportedVideoResult
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectGraphEngine
 import com.kidgamer0022.VEXORA1.pro.engine.VideoExporter
 import com.kidgamer0022.VEXORA1.pro.model.BatchExportJob
 import com.kidgamer0022.VEXORA1.pro.model.BitrateControlMode
@@ -1045,6 +1046,17 @@ fun ExportRenderDialog(
                                             )
                                         }
                                     }
+                                    val codecAdvice = remember(selectedCodec, selectedBitrateMbps, selectedRes) {
+                                        ProjectGraphEngine.adviseCodecEfficiency(selectedCodec, selectedBitrateMbps, selectedRes)
+                                    }
+                                    Text(
+                                        text = "${codecAdvice.efficiencyLabel}: ${codecAdvice.note}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary,
+                                        fontSize = 9.sp,
+                                        lineHeight = 12.sp,
+                                        modifier = Modifier.testTag("export_codec_efficiency_note")
+                                    )
                                 }
                             }
 

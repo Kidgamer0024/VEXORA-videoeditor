@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kidgamer0022.VEXORA1.pro.data.EffectCatalog
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectIntegrityEngine
 import com.kidgamer0022.VEXORA1.pro.model.EffectKernel
 import com.kidgamer0022.VEXORA1.pro.model.EffectType
 import com.kidgamer0022.VEXORA1.pro.model.ProjectDiagnostics
@@ -118,6 +119,7 @@ fun EffectsStackEditor(
     val strokeWidth = uiConfig.uiStyle.borderWidthDp.dp
     val totalCount = EffectCatalog.allPresets.size
     var stackSearchQuery by remember { mutableStateOf("") }
+    var effectSeed by remember { mutableStateOf(1001L) }
     val loadLabel = remember(effects) { ProjectDiagnostics.estimateEffectsLoadLabel(effects) }
     val anyEnabled = remember(effects) { effects.any { it.isEnabled } }
     val filteredEffects = remember(effects, stackSearchQuery) {
@@ -254,14 +256,11 @@ fun EffectsStackEditor(
                         .minimumInteractiveComponentSize()
                         .clip(uiConfig.buttonShape)
                         .clickable {
+                            val nextSeed = effectSeed + 1L
+                            effectSeed = nextSeed
                             effects.filter { it.isEnabled }.forEach { fx ->
                                 onUpdateEffect(
-                                    fx.copy(
-                                        intensity = (0.35f + Random.nextFloat() * 0.60f).coerceIn(0f, 1f),
-                                        speed = (0.4f + Random.nextFloat() * 2.0f).coerceIn(0.1f, 3f),
-                                        paramA = Random.nextFloat().coerceIn(0.1f, 0.95f),
-                                        paramB = Random.nextFloat().coerceIn(0.1f, 0.95f)
-                                    )
+                                    ProjectIntegrityEngine.randomizeEffectDeterministic(fx, nextSeed)
                                 )
                             }
                         }
@@ -274,13 +273,42 @@ fun EffectsStackEditor(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shuffle,
-                            contentDescription = "Randomize effect parameters",
+                            contentDescription = "Apply seeded random variation",
                             tint = palette.accentSecondary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Randomize",
                             color = palette.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Surface(
+                    shape = uiConfig.buttonShape,
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.accentSecondary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(uiConfig.buttonShape)
+                        .clickable {
+                            effects.filter { it.isEnabled }.forEach { fx ->
+                                onUpdateEffect(
+                                    ProjectIntegrityEngine.randomizeEffectDeterministic(fx, effectSeed)
+                                )
+                            }
+                        }
+                        .testTag("fx_stack_replay_seed_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Seed #$effectSeed",
+                            color = palette.accentSecondary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )

@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kidgamer0022.VEXORA1.pro.engine.AudioAnalysisEngine
 import com.kidgamer0022.VEXORA1.pro.model.AudioProcessingConfig
 import com.kidgamer0022.VEXORA1.pro.model.ClipItem
 import com.kidgamer0022.VEXORA1.pro.ui.components.FocusedToolDialogShell
@@ -117,6 +118,33 @@ fun AudioEqualizerDialog(
         ToolSliderRow("Bass (130Hz)", lowDb, -12f..12f, String.format(Locale.US, "%+.1fdB", lowDb), "eq_low_slider") { lowDb = it }
         ToolSliderRow("Mids (1kHz)", midDb, -12f..12f, String.format(Locale.US, "%+.1fdB", midDb), "eq_mid_slider") { midDb = it }
         ToolSliderRow("Treble (5.5k)", highDb, -12f..12f, String.format(Locale.US, "%+.1fdB", highDb), "eq_high_slider") { highDb = it }
+
+        val spectral = remember(lowDb, midDb, highDb) {
+            AudioAnalysisEngine.estimateSpectralBalance(lowDb, midDb, highDb)
+        }
+        Surface(
+            color = palette.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier.fillMaxWidth().testTag("eq_spectral_balance_card")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Balance: ${spectral.balanceLabel}",
+                    color = palette.accentPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "L ${(spectral.lowEnergyRatio * 100).toInt()}% • M ${(spectral.midEnergyRatio * 100).toInt()}% • H ${(spectral.highEnergyRatio * 100).toInt()}%",
+                    color = palette.textSecondary,
+                    fontSize = 10.sp
+                )
+            }
+        }
 
         Button(
             onClick = {
