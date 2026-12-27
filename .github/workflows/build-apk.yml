@@ -185,28 +185,75 @@ jobs:
             [ -n "$sha1" ] && [ -f "./app/google-services.json" ] && grep -qi "$sha1" ./app/google-services.json
           }
 
+          decode_base64_keystore() {
+            local raw_val="$1"
+            local out_path="$2"
+            local diag_file="$3"
+            RAW_KS_B64="$raw_val" python3 - "$out_path" "$diag_file" <<'PY'
+          import base64, os, re, sys
+          out_path, diag_file = sys.argv[1], sys.argv[2]
+          raw = os.environ.get("RAW_KS_B64", "")
+          cleaned = raw.replace("\\n", "").replace("\\r", "").strip().strip('"').strip("'")
+          cleaned = re.sub(r"\s+", "", cleaned)
+          if not cleaned:
+              open(diag_file, "w").write("empty after trimming")
+              sys.exit(1)
+          # Convert URL-safe base64 if used and fix missing padding
+          cleaned = cleaned.replace("-", "+").replace("_", "/")
+          pad = (-len(cleaned)) % 4
+          if pad:
+              cleaned += "=" * pad
+          try:
+              data = base64.b64decode(cleaned, validate=False)
+          except Exception as e:
+              open(diag_file, "w").write(f"base64 decode error (len={len(cleaned)}): {e}")
+              sys.exit(1)
+          if len(data) < 256:
+              open(diag_file, "w").write(f"decoded bytes too small ({len(data)} bytes from {len(cleaned)} chars)")
+              sys.exit(1)
+          with open(out_path, "wb") as f:
+              f.write(data)
+          open(diag_file, "w").write(f"decoded {len(data)} bytes from {len(cleaned)} chars")
+          PY
+          }
+
           KEYSTORE_READY=false
           SECRET_KS="${RUNNER_TEMP:-/tmp}/secret-debug.keystore"
           REPO_KS="${RUNNER_TEMP:-/tmp}/repo-debug.keystore"
+          DIAG_FILE="${RUNNER_TEMP:-/tmp}/ks-diag.txt"
           HAS_SECRET_KS=false
           HAS_REPO_KS=false
 
           if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-            if printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$SECRET_KS" 2>/dev/null && is_valid_debug_keystore "$SECRET_KS"; then
-              HAS_SECRET_KS=true
+            if decode_base64_keystore "$DEBUG_KEYSTORE_BASE64" "$SECRET_KS" "$DIAG_FILE"; then
+              if is_valid_debug_keystore "$SECRET_KS"; then
+                HAS_SECRET_KS=true
+                echo "DEBUG_KEYSTORE_BASE64 decoded and validated ($(cat "$DIAG_FILE"))."
+              else
+                KEYTOOL_ERR="$("$KEYTOOL_BIN" -list -keystore "$SECRET_KS" -alias androiddebugkey -storepass android -keypass android 2>&1 | head -n 2 || true)"
+                rm -f "$SECRET_KS"
+                echo "::warning::DEBUG_KEYSTORE_BASE64 decoded ($(cat "$DIAG_FILE")), but keytool rejected it: $KEYTOOL_ERR"
+              fi
             else
+              echo "::warning::DEBUG_KEYSTORE_BASE64 could not be decoded: $(cat "$DIAG_FILE" 2>/dev/null || echo 'unknown error'). Expected 3536 base64 chars from debug.keystore.base64."
               rm -f "$SECRET_KS"
-              echo "::warning::DEBUG_KEYSTORE_BASE64 secret could not be decoded or is not a valid androiddebugkey keystore."
             fi
+          else
+            echo "DEBUG_KEYSTORE_BASE64 secret is not set."
           fi
 
           if [ -f "./debug.keystore.base64" ]; then
-            if tr -d '[:space:]' < ./debug.keystore.base64 | base64 --decode > "$REPO_KS" 2>/dev/null && is_valid_debug_keystore "$REPO_KS"; then
+            if decode_base64_keystore "$(cat ./debug.keystore.base64)" "$REPO_KS" "$DIAG_FILE" && is_valid_debug_keystore "$REPO_KS"; then
               HAS_REPO_KS=true
+              echo "Found valid ./debug.keystore.base64 in repository ($(cat "$DIAG_FILE"))."
             else
+              echo "::warning::./debug.keystore.base64 exists in repository but failed validation: $(cat "$DIAG_FILE" 2>/dev/null || echo 'keytool error')."
               rm -f "$REPO_KS"
             fi
+          else
+            echo "Note: ./debug.keystore.base64 was not found in repository checkout."
           fi
+          rm -f "$DIAG_FILE"
 
           if [ "$HAS_SECRET_KS" = "true" ] && matches_google_services "$SECRET_KS"; then
             mv "$SECRET_KS" ./debug.keystore
