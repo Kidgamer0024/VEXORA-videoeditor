@@ -170,7 +170,7 @@ fun ClipSpeedPanel(
     val safeOldSpeed = selectedClip.speed.coerceIn(0.25f, 4.0f)
     val safeNewSpeed = draftSpeed.coerceIn(0.25f, 4.0f)
     val projectedDurationMs = if (adjustDuration) {
-        ((selectedClip.durationMs * (safeOldSpeed / safeNewSpeed)).toLong()).coerceIn(250L, 120_000L)
+        ((selectedClip.durationMs * (safeOldSpeed / safeNewSpeed)).toLong()).coerceIn(250L, 3_600_000L)
     } else {
         selectedClip.durationMs
     }
@@ -295,13 +295,14 @@ fun ClipSpeedPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("Length", color = palette.textSecondary, fontSize = 11.sp, modifier = Modifier.width(46.dp))
+            val maxSliderDurMs = maxOf(180_000f, draftDurationMs * 1.5f).coerceAtMost(3_600_000f)
             Slider(
-                value = draftDurationMs.toFloat().coerceIn(300f, 60_000f),
+                value = draftDurationMs.toFloat().coerceIn(300f, maxSliderDurMs),
                 onValueChange = {
                     draftDurationMs = it.toLong()
                     onUpdateClipTiming(draftStartMs, draftDurationMs)
                 },
-                valueRange = 300f..60_000f,
+                valueRange = 300f..maxSliderDurMs,
                 colors = SliderDefaults.colors(
                     thumbColor = palette.accentPrimary,
                     activeTrackColor = palette.accentPrimary,

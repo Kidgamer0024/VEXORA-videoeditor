@@ -74,15 +74,19 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,6 +94,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -1003,6 +1008,8 @@ fun ProfessionalWorkspace(
                         pxPerSecondMultiplier = timelineZoom,
                         onToggleTrackVisibility = { id -> viewModel.toggleTrackVisibility(id) },
                         openLayersTrigger = openLayersTrigger,
+                        onUpdateProjectDuration = { newEndMs -> viewModel.updateProjectDuration(newEndMs, isCustom = true) },
+                        onFitDurationToClips = { viewModel.fitProjectDurationToFarthestClip() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -1314,6 +1321,86 @@ private fun ProMonitorTransportRow(
     val palette = studioPalette()
     val uiConfig = studioUiConfig()
     val currentTimeMs by viewModel.playbackEngine.currentTimeMs.collectAsState()
+    val project by viewModel.currentProject.collectAsState()
+    var showEditEndDialog by remember { mutableStateOf(false) }
+
+    if (showEditEndDialog) {
+        val farthestClipEndMs = remember(project.tracks) { project.farthestClipEndMs() }
+        var endInput by remember(project.durationMs, showEditEndDialog) {
+            mutableStateOf(formatEditableEndText(project.durationMs))
+        }
+        var dialogDurationMs by remember(project.durationMs, showEditEndDialog) {
+            mutableLongStateOf(project.durationMs)
+        }
+        AlertDialog(
+            onDismissRequest = { showEditEndDialog = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
+            title = { Text("Edit Video End") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (farthestClipEndMs > 0L) {
+                            "Current end: ${formatDurationWithTenths(dialogDurationMs)} • Farthest clip: ${formatDurationWithTenths(farthestClipEndMs)}"
+                        } else {
+                            "Current end: ${formatDurationWithTenths(dialogDurationMs)}"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = endInput,
+                        onValueChange = { raw ->
+                            endInput = raw.take(16)
+                            parseEditableEndToMs(raw)?.let { dialogDurationMs = it }
+                        },
+                        singleLine = true,
+                        label = { Text("End Time (seconds or MM:SS)") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pro_edit_end_input")
+                    )
+                    TextButton(
+                        onClick = {
+                            viewModel.fitProjectDurationToFarthestClip()
+                            showEditEndDialog = false
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_edit_end_fit_button")
+                    ) {
+                        Text(
+                            text = if (farthestClipEndMs > 0L) {
+                                "Fit to Farthest Clip (${formatDurationWithTenths(farthestClipEndMs)})"
+                            } else {
+                                "Auto-Fit End"
+                            },
+                            color = palette.accentSecondary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val finalMs = (parseEditableEndToMs(endInput) ?: dialogDurationMs).coerceIn(1_000L, 86_400_000L)
+                        viewModel.updateProjectDuration(finalMs, isCustom = true)
+                        showEditEndDialog = false
+                    },
+                    modifier = Modifier.testTag("pro_edit_end_apply_button")
+                ) {
+                    Text("Set End")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditEndDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1328,7 +1415,12 @@ private fun ProMonitorTransportRow(
             fontFamily = FontFamily.Monospace,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { showEditEndDialog = true }
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("pro_transport_timecode")
         )
 
         Row(

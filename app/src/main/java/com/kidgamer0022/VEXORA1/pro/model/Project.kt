@@ -97,6 +97,7 @@ data class Project(
     val frameRate: FrameRate = FrameRate.FPS_60,
     val resolution: ExportResolution = ExportResolution.FHD_1080P,
     val durationMs: Long = 10_000L,
+    val isDurationCustom: Boolean = false,
     val tracks: List<Track> = emptyList(),
     val masterColorGrading: ColorGradingSettings = ColorGradingSettings(),
     val previewBgColorHex: Long? = null,
@@ -104,6 +105,14 @@ data class Project(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    fun farthestClipEndMs(): Long =
+        tracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: 0L
+
+    fun resolvedAutoDurationMs(emptyFallbackMs: Long = 10_000L): Long {
+        val farthest = farthestClipEndMs()
+        return if (farthest > 0L) farthest.coerceAtLeast(300L) else emptyFallbackMs.coerceAtLeast(1_000L)
+    }
+
     fun findClip(clipId: String): ClipItem? {
         for (track in tracks) {
             val clip = track.clips.find { it.id == clipId }

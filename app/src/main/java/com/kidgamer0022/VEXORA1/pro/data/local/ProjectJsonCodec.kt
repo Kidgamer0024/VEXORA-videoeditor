@@ -95,6 +95,9 @@ object ProjectJsonCodec {
         root.put("frameRate", project.frameRate.name)
         root.put("resolution", project.resolution.name)
         root.put("durationMs", project.durationMs)
+        if (project.isDurationCustom) {
+            root.put("isDurationCustom", true)
+        }
         root.put("createdAt", project.createdAt)
         root.put("updatedAt", project.updatedAt)
         root.put("masterColorGrading", encodeColorGrading(project.masterColorGrading))
@@ -160,7 +163,8 @@ object ProjectJsonCodec {
             val aspectRatio = safeEnum(root.optString("aspectRatio"), AspectRatio.PORTRAIT_9_16)
             val frameRate = safeEnum(root.optString("frameRate"), FrameRate.FPS_60)
             val resolution = safeEnum(root.optString("resolution"), ExportResolution.FHD_1080P)
-            val durationMs = root.optLong("durationMs", 10_000L).coerceAtLeast(500L)
+            val durationMs = root.optLong("durationMs", 10_000L).coerceAtLeast(300L)
+            val isDurationCustom = root.optBoolean("isDurationCustom", false)
             val createdAt = root.optLong("createdAt", System.currentTimeMillis())
             val updatedAt = root.optLong("updatedAt", createdAt)
             val masterGrading = root.optJSONObject("masterColorGrading")
@@ -192,13 +196,21 @@ object ProjectJsonCodec {
                 }
             }
 
+            val farthestEndMs = tracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: 0L
+            val resolvedDurationMs = if (!isDurationCustom && farthestEndMs > 0L) {
+                farthestEndMs.coerceAtLeast(300L)
+            } else {
+                durationMs
+            }
+
             Project(
                 id = id,
                 title = title,
                 aspectRatio = aspectRatio,
                 frameRate = frameRate,
                 resolution = resolution,
-                durationMs = durationMs,
+                durationMs = resolvedDurationMs,
+                isDurationCustom = isDurationCustom,
                 tracks = tracks,
                 masterColorGrading = masterGrading,
                 previewBgColorHex = previewBgColorHex,

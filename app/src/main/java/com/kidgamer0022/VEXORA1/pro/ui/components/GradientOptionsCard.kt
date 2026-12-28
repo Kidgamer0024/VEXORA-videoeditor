@@ -401,7 +401,7 @@ fun GradientCreatorPane(
                 type = ClipType.GRADIENT,
                 colorHex = config.startColorHex,
                 startTimeMs = currentTimeMs.coerceAtLeast(0L),
-                durationMs = (durationSec * 1000L).toLong().coerceIn(1000L, 60_000L),
+                durationMs = (durationSec * 1000L).toLong().coerceIn(1000L, 3_600_000L),
                 blendMode = blendMode,
                 gradientConfig = config
             )

@@ -14,6 +14,7 @@ import com.kidgamer0022.VEXORA1.pro.data.StudioSettingsManager
 import com.kidgamer0022.VEXORA1.pro.data.VideoLibraryAdminManager
 import com.kidgamer0022.VEXORA1.pro.data.VideoLibraryDownloadStore
 import com.kidgamer0022.VEXORA1.pro.data.local.ProjectEntity
+import com.kidgamer0022.VEXORA1.pro.data.local.ProjectMappers
 import com.kidgamer0022.VEXORA1.pro.data.remote.FirestoreProjectRepository
 import com.kidgamer0022.VEXORA1.pro.data.remote.FirestoreVideoLibraryRepository
 import com.kidgamer0022.VEXORA1.pro.data.remote.GiphyClient
@@ -555,6 +556,7 @@ class EditorViewModel(
         }
         viewModelScope.launch {
             currentProject.collect { proj ->
+                playbackEngine.setDuration(proj.durationMs)
                 com.kidgamer0022.VEXORA1.pro.engine.NestedCompositionRegistry.register(proj)
             }
         }
@@ -930,12 +932,13 @@ class EditorViewModel(
             }
         }
 
+        val resolvedTemplateDuration = tracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: 10_000L
         val newProj = Project(
             title = title,
             aspectRatio = ratio,
             frameRate = frameRate,
             resolution = resolution,
-            durationMs = 10_000L,
+            durationMs = resolvedTemplateDuration,
             tracks = tracks
         )
         repository.createNewProject(newProj)
@@ -3140,29 +3143,62 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
+    fun updateProjectDuration(durationMs: Long, isCustom: Boolean = true) {
+        val safeDuration = durationMs.coerceIn(1_000L, 86_400_000L)
+        repository.setProjectDuration(safeDuration, isCustom = isCustom)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = if (isCustom) {
+            "Video end set to ${ProjectMappers.formatDuration(safeDuration)}"
+        } else {
+            "Video end fit to farthest clip (${ProjectMappers.formatDuration(currentProject.value.durationMs)})"
+        }
+        syncCurrentProjectToCloud()
+    }
+
+    fun fitProjectDurationToFarthestClip() {
+        repository.fitProjectDurationToFarthestClip()
+        val updated = currentProject.value
+        playbackEngine.setDuration(updated.durationMs)
+        _undoToastMessage.value = "Video end fit to farthest clip (${ProjectMappers.formatDuration(updated.durationMs)})"
+        syncCurrentProjectToCloud()
+    }
+
     fun updateProjectVideoSettings(
         resolution: ExportResolution,
         frameRate: FrameRate,
         aspectRatio: AspectRatio,
-        previewBgColorHex: Long?
+        previewBgColorHex: Long?,
+        durationMs: Long? = null,
+        isDurationCustom: Boolean? = null
     ) {
         val cur = currentProject.value
+        val targetIsCustom = isDurationCustom ?: cur.isDurationCustom
+        val targetDuration = if (!targetIsCustom) {
+            cur.resolvedAutoDurationMs(emptyFallbackMs = durationMs ?: cur.durationMs)
+        } else {
+            (durationMs ?: cur.durationMs).coerceIn(1_000L, 86_400_000L)
+        }
         if (cur.resolution == resolution &&
             cur.frameRate == frameRate &&
             cur.aspectRatio == aspectRatio &&
-            cur.previewBgColorHex == previewBgColorHex
+            cur.previewBgColorHex == previewBgColorHex &&
+            cur.durationMs == targetDuration &&
+            cur.isDurationCustom == targetIsCustom
         ) return
         repository.updateCurrentProject(
             cur.copy(
                 resolution = resolution,
                 frameRate = frameRate,
                 aspectRatio = aspectRatio,
-                previewBgColorHex = previewBgColorHex
+                previewBgColorHex = previewBgColorHex,
+                durationMs = targetDuration,
+                isDurationCustom = targetIsCustom
             ),
             "Update Video Settings"
         )
+        playbackEngine.setDuration(targetDuration)
         playbackEngine.setTargetFps(frameRate.fps.coerceIn(24, 120))
-        _undoToastMessage.value = "Updated: ${resolution.label} • ${frameRate.fps} FPS • ${aspectRatio.ratioText}"
+        _undoToastMessage.value = "Updated: ${resolution.label} • ${frameRate.fps} FPS • ${aspectRatio.ratioText} • ${ProjectMappers.formatDuration(targetDuration)}"
         syncCurrentProjectToCloud()
     }
 
@@ -4075,7 +4111,7 @@ class EditorViewModel(
         clip: VideoLibraryClip,
         localUri: Uri
     ) {
-        val clipDuration = clip.durationMs.takeIf { it > 0L }?.coerceIn(1000L, 600_000L) ?: 5000L
+        val clipDuration = clip.durationMs.takeIf { it > 0L }?.coerceIn(1000L, 3_600_000L) ?: 5000L
         val editorClip = when (clip.mediaKind) {
             LibraryMediaKind.AUDIO -> ClipItem(
                 title = clip.title,
@@ -4099,7 +4135,7 @@ class EditorViewModel(
                 type = com.kidgamer0022.VEXORA1.pro.model.ClipType.VIDEO_SAMPLE,
                 mediaUri = localUri.toString(),
                 startTimeMs = playbackEngine.currentTimeMs.value,
-                durationMs = clipDuration.coerceAtMost(120_000L)
+                durationMs = clipDuration.coerceAtMost(3_600_000L)
             )
         }
         onAddLayerClipConfirmed(editorClip)
@@ -4368,7 +4404,7 @@ class EditorViewModel(
         keyframes: List<Keyframe3DEntry>,
         startTimeMs: Long = playbackEngine.currentTimeMs.value
     ): ClipItem {
-        val safeDur = durationMs.coerceIn(1000L, 60_000L)
+        val safeDur = durationMs.coerceIn(1000L, 3_600_000L)
         val sorted = keyframes.sortedBy { it.timeMs }
         val bakedTracks = mutableMapOf<AnimatableProperty, KeyframeTrack>()
         if (sorted.isNotEmpty()) {
@@ -4480,7 +4516,8 @@ class EditorViewModel(
         val updatedTracks = proj.tracks.map { t ->
             if (t.id == track.id) t.copy(clips = t.clips + extra) else t
         }
-        val newDur = maxOf(proj.durationMs, cursor)
+        val farthestEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: proj.durationMs
+        val newDur = if (proj.isDurationCustom) proj.durationMs else farthestEnd
         repository.updateCurrentProject(proj.copy(tracks = updatedTracks, durationMs = newDur), "Create Seamless Loop")
         playbackEngine.setDuration(newDur)
         _undoToastMessage.value = "Created seamless loop ($cycles cycle${if (cycles > 1) "s" else ""})"
@@ -4520,7 +4557,8 @@ class EditorViewModel(
                 t.copy(clips = shifted + frozen)
             } else t
         }
-        val newDur = maxOf(proj.durationMs, updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: proj.durationMs)
+        val farthestEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: proj.durationMs
+        val newDur = if (proj.isDurationCustom) proj.durationMs else farthestEnd
         repository.updateCurrentProject(proj.copy(tracks = updatedTracks, durationMs = newDur), "Insert Freeze Frame")
         playbackEngine.setDuration(newDur)
         _undoToastMessage.value = "Inserted ${holdDur / 1000f}s freeze frame"
@@ -4540,7 +4578,7 @@ class EditorViewModel(
             type = com.kidgamer0022.VEXORA1.pro.model.ClipType.NESTED_COMP,
             colorHex = 0xFF7C4DFFL,
             startTimeMs = startMs,
-            durationMs = sourceProject.durationMs.coerceIn(1_000L, 120_000L),
+            durationMs = sourceProject.durationMs.coerceIn(1_000L, 3_600_000L),
             nestedCompConfig = com.kidgamer0022.VEXORA1.pro.model.NestedCompConfig(
                 sourceProjectId = sourceProject.id,
                 sourceProjectTitle = sourceProject.title

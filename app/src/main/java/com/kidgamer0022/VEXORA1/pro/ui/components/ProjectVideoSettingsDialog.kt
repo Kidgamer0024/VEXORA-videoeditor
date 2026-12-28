@@ -65,6 +65,7 @@ import com.kidgamer0022.VEXORA1.pro.ui.theme.studioUiConfig
 fun ProjectVideoSettingsDialog(
     project: Project,
     onApply: (ExportResolution, FrameRate, AspectRatio, Long?) -> Unit,
+    onUpdateDuration: ((Long, Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val palette = studioPalette()
@@ -74,6 +75,20 @@ fun ProjectVideoSettingsDialog(
     var selectedFrameRate by remember(project.id) { mutableStateOf(project.frameRate) }
     var selectedAspectRatio by remember(project.id) { mutableStateOf(project.aspectRatio) }
     var selectedBgColorHex by remember(project.id) { mutableStateOf(project.previewBgColorHex) }
+
+    val farthestClipEndMs = remember(project.tracks) { project.farthestClipEndMs() }
+    var isCustomEnd by remember(project.id, project.isDurationCustom) { mutableStateOf(project.isDurationCustom) }
+    var draftDurationMs by remember(project.id, project.durationMs) { mutableStateOf(project.durationMs) }
+    var durationInputText by remember(project.id, project.durationMs) {
+        mutableStateOf(formatEditableEndText(project.durationMs))
+    }
+
+    fun applyDraftDuration(newMs: Long, custom: Boolean) {
+        val clamped = newMs.coerceIn(1_000L, 86_400_000L)
+        draftDurationMs = clamped
+        isCustomEnd = custom
+        durationInputText = formatEditableEndText(clamped)
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -136,6 +151,123 @@ fun ProjectVideoSettingsDialog(
                 }
 
                 HorizontalDivider(color = palette.divider)
+
+                if (onUpdateDuration != null) {
+                    Surface(
+                        color = palette.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_settings_end_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Video End & Length",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.accentPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isCustomEnd) {
+                                        "Custom • ${formatDurationWithTenths(draftDurationMs)}"
+                                    } else {
+                                        "Auto (Farthest Clip) • ${formatDurationWithTenths(draftDurationMs)}"
+                                    },
+                                    color = palette.accentSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("video_settings_end_status")
+                                )
+                            }
+
+                            Text(
+                                text = if (farthestClipEndMs > 0L) {
+                                    "Farthest clip ends at ${formatDurationWithTenths(farthestClipEndMs)}. Edit freely or snap back anytime."
+                                } else {
+                                    "No clips on timeline yet (default 00:10.0)."
+                                },
+                                color = palette.textSecondary,
+                                fontSize = 11.sp
+                            )
+
+                            androidx.compose.material3.OutlinedTextField(
+                                value = durationInputText,
+                                onValueChange = { raw ->
+                                    durationInputText = raw.take(16)
+                                    parseEditableEndToMs(raw)?.let { parsedMs ->
+                                        draftDurationMs = parsedMs
+                                        isCustomEnd = true
+                                    }
+                                },
+                                singleLine = true,
+                                label = { Text("End Time (sec or MM:SS)") },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("video_settings_end_input")
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(-5_000L to "-5s", -1_000L to "-1s", 1_000L to "+1s", 5_000L to "+5s").forEach { (delta, label) ->
+                                    OutlinedButton(
+                                        onClick = { applyDraftDuration(draftDurationMs + delta, custom = true) },
+                                        shape = uiConfig.chipShape,
+                                        border = BorderStroke(1.dp, palette.border),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .height(48.dp)
+                                            .testTag("video_settings_step_${label.replace("+", "plus_").replace("-", "minus_")}")
+                                    ) {
+                                        Text(label, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                Surface(
+                                    color = if (!isCustomEnd) palette.accentContainer else palette.surface,
+                                    shape = uiConfig.chipShape,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (!isCustomEnd) palette.accentPrimary else palette.accentSecondary
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(uiConfig.chipShape)
+                                        .clickable {
+                                            applyDraftDuration(project.resolvedAutoDurationMs(), custom = false)
+                                        }
+                                        .testTag("video_settings_fit_end_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (farthestClipEndMs > 0L) {
+                                                "Fit to Farthest Clip (${formatDurationWithTenths(farthestClipEndMs)})"
+                                            } else {
+                                                "Auto-Fit End"
+                                            },
+                                            color = if (!isCustomEnd) palette.onAccentContainer else palette.accentSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Text(
                     text = stringResource(R.string.video_settings_resolution),
@@ -399,12 +531,15 @@ fun ProjectVideoSettingsDialog(
                     }
                     Button(
                         onClick = {
+                            val parsedTypedMs = parseEditableEndToMs(durationInputText)
+                            val finalDurMs = (parsedTypedMs ?: draftDurationMs).coerceIn(1_000L, 86_400_000L)
                             onApply(
                                 selectedResolution,
                                 selectedFrameRate,
                                 selectedAspectRatio,
                                 selectedBgColorHex
                             )
+                            onUpdateDuration?.invoke(finalDurMs, isCustomEnd)
                             onDismiss()
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -427,4 +562,40 @@ fun ProjectVideoSettingsDialog(
             }
         }
     }
+}
+
+internal fun formatDurationWithTenths(ms: Long): String {
+    val safeMs = ms.coerceAtLeast(0L)
+    val totalTenths = (safeMs + 50L) / 100L
+    val mins = totalTenths / 600L
+    val secs = (totalTenths % 600L) / 10L
+    val tenths = totalTenths % 10L
+    return String.format(java.util.Locale.US, "%02d:%02d.%d", mins, secs, tenths)
+}
+
+internal fun formatEditableEndText(ms: Long): String {
+    val safeMs = ms.coerceAtLeast(1_000L)
+    return if (safeMs % 1000L == 0L) {
+        String.format(java.util.Locale.US, "%.0f", safeMs / 1000.0)
+    } else {
+        String.format(java.util.Locale.US, "%.1f", safeMs / 1000.0)
+    }
+}
+
+internal fun parseEditableEndToMs(raw: String): Long? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.contains(':')) {
+        val parts = trimmed.split(':')
+        if (parts.size == 2) {
+            val mins = parts[0].trim().toDoubleOrNull() ?: return null
+            val secs = parts[1].trim().toDoubleOrNull() ?: return null
+            if (mins < 0.0 || secs < 0.0) return null
+            return ((mins * 60.0 + secs) * 1000.0).toLong().coerceIn(1_000L, 86_400_000L)
+        }
+        return null
+    }
+    val secs = trimmed.toDoubleOrNull() ?: return null
+    if (secs <= 0.0) return null
+    return (secs * 1000.0).toLong().coerceIn(1_000L, 86_400_000L)
 }

@@ -105,6 +105,7 @@ fun ExportRenderDialog(
     onAddBatchJob: (Project, ExportResolution, FrameRate, Float) -> Unit = { _, _, _, _ -> },
     onRemoveBatchJob: (String) -> Unit = {},
     onRunBatchExport: (Context) -> Unit = {},
+    onFitDurationToClips: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1057,6 +1058,44 @@ fun ExportRenderDialog(
                                         lineHeight = 12.sp,
                                         modifier = Modifier.testTag("export_codec_efficiency_note")
                                     )
+                                    val farthestEndMs = remember(project.tracks) { project.farthestClipEndMs() }
+                                    val showFitChip = onFitDurationToClips != null &&
+                                        farthestEndMs > 0L &&
+                                        (project.isDurationCustom || kotlin.math.abs(project.durationMs - farthestEndMs) > 50L)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Video End: ${formatDurationWithTenths(project.durationMs)}" +
+                                                if (project.isDurationCustom) " (Custom)" else " (Farthest Clip)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textSecondary,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.testTag("export_video_end_label")
+                                        )
+                                        if (showFitChip) {
+                                            Surface(
+                                                color = palette.accentContainer,
+                                                shape = RoundedCornerShape(999.dp),
+                                                border = BorderStroke(1.dp, palette.accentPrimary),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { onFitDurationToClips?.invoke() }
+                                                    .testTag("export_fit_duration_button")
+                                            ) {
+                                                Text(
+                                                    text = "Fit (${formatDurationWithTenths(farthestEndMs)})",
+                                                    color = palette.onAccentContainer,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

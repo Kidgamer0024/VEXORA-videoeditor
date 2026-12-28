@@ -118,7 +118,7 @@ fun AnimatedBackgroundsMenu(
     var speed by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.speed ?: 1.0f) }
     var intensity by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.intensity ?: 0.85f) }
     var detail by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.paramA ?: 0.65f) }
-    var durationSec by remember(initialClip?.id) { mutableFloatStateOf(((initialClip?.durationMs ?: 6000L) / 1000f).coerceIn(1f, 60f)) }
+    var durationSec by remember(initialClip?.id) { mutableFloatStateOf(((initialClip?.durationMs ?: 6000L) / 1000f).coerceIn(1f, 3600f)) }
     var previewTimeMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
@@ -158,7 +158,7 @@ fun AnimatedBackgroundsMenu(
     }
 
     fun addCurrentAnimatedBg() {
-        val durMs = (durationSec * 1000L).toLong().coerceIn(1000L, 60_000L)
+        val durMs = (durationSec * 1000L).toLong().coerceIn(1000L, 3_600_000L)
         if (initialClip != null) {
             val replaced = if (existingFx != null) {
                 initialClip.effects.map { if (it.id == existingFx.id) activeEffect else it }

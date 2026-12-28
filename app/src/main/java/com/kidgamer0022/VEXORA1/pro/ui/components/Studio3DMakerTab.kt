@@ -409,7 +409,7 @@ fun Studio3DMakerTab(
         isPlayingAnim = false
         autoSpin = false
         playheadMs = 0L
-        durationMs = entry.durationMs.coerceIn(1000L, 60_000L)
+        durationMs = entry.durationMs.coerceIn(1000L, 3_600_000L)
         if (entry.sceneObjects.isNotEmpty()) {
             sceneObjects = entry.sceneObjects
             activeObjectId = entry.sceneObjects.first().id

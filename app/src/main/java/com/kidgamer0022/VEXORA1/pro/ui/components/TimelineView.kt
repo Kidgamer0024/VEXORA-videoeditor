@@ -186,6 +186,8 @@ fun TimelineView(
     onToggleEffectsAndElementsKeyframe: (String) -> Unit = {},
     isEffectsAndElementsSelected: Boolean = false,
     onSelectEffectsAndElements: () -> Unit = {},
+    onUpdateProjectDuration: (Long) -> Unit = {},
+    onFitDurationToClips: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -215,8 +217,13 @@ fun TimelineView(
         }
     }
     var snapGuideTimeMs by remember { mutableStateOf<Long?>(null) }
+    var isDraggingProjectEnd by remember { mutableStateOf(false) }
+    var draftProjectEndMs by remember(project.durationMs) { mutableLongStateOf(project.durationMs) }
+    var showEditEndDialog by remember { mutableStateOf(false) }
+    val displayedProjectEndMs = if (isDraggingProjectEnd) draftProjectEndMs else project.durationMs
+    val farthestClipEndMs = remember(project.tracks) { project.farthestClipEndMs() }
     val pxPerSecond = 80f * pxPerSecondMultiplier.coerceIn(0.4f, 3.0f)
-    val timelineRunwayDurationMs = project.durationMs + 10_000L
+    val timelineRunwayDurationMs = maxOf(project.durationMs, displayedProjectEndMs, farthestClipEndMs) + 30_000L
     val totalWidthDp = (timelineRunwayDurationMs / 1000f * pxPerSecond).coerceAtLeast(480f).dp
     val selectedClip = selectedClipId?.let { project.findClip(it) }
     val playheadTimeProvider: () -> Long = remember(currentTimeMsFlow, currentTimeMs) {
@@ -271,13 +278,45 @@ fun TimelineView(
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Isolated 1Hz Timecode display (never triggers 60fps TimelineView recompositions)
-                TimelineTimecodeDisplay(
-                    timeMsFlow = currentTimeMsFlow,
-                    fallbackTimeMs = currentTimeMs,
-                    totalDurationMs = project.durationMs,
-                    textColor = palette.dockForeground.copy(alpha = 0.72f)
-                )
+                // Left: Isolated Timecode display + editable Video End & Fit chip
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TimelineTimecodeDisplay(
+                        timeMsFlow = currentTimeMsFlow,
+                        fallbackTimeMs = currentTimeMs,
+                        totalDurationMs = displayedProjectEndMs,
+                        textColor = palette.dockForeground.copy(alpha = 0.78f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showEditEndDialog = true }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                    val endMismatch = farthestClipEndMs > 0L &&
+                        (project.isDurationCustom || kotlin.math.abs(displayedProjectEndMs - farthestClipEndMs) > 50L)
+                    if (endMismatch) {
+                        Surface(
+                            color = palette.accentSecondary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.accentSecondary.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onFitDurationToClips() }
+                                .testTag("timeline_fit_end_button")
+                        ) {
+                            Text(
+                                text = "Fit",
+                                color = palette.accentSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.weight(1f))
 
@@ -969,10 +1008,10 @@ fun TimelineView(
                             .fillMaxWidth()
                             .height(24.dp)
                             .background(palette.surfaceVariant)
-                            .pointerInput(project.durationMs, pxPerSecond) {
+                            .pointerInput(displayedProjectEndMs, timelineRunwayDurationMs, pxPerSecond) {
                                 detectTapGestures { offset ->
                                     val timeMs = (offset.x / (pxPerSecond * density) * 1000f).toLong()
-                                    onSeek(timeMs.coerceIn(0L, project.durationMs))
+                                    onSeek(timeMs.coerceIn(0L, maxOf(displayedProjectEndMs, project.durationMs)))
                                 }
                             }
                     ) {
@@ -1366,6 +1405,46 @@ fun TimelineView(
                     }
                 }
 
+                // Post-End Runway Curtain (clearly shows content beyond video end boundary)
+                val postEndWidthDp = (((timelineRunwayDurationMs - displayedProjectEndMs).coerceAtLeast(0L) / 1000f) * pxPerSecond).dp
+                if (postEndWidthDp > 0.dp) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 24.dp)
+                            .graphicsLayer {
+                                translationX = (displayedProjectEndMs / 1000f * pxPerSecond).dp.toPx()
+                            }
+                            .width(postEndWidthDp)
+                            .fillMaxHeight()
+                            .background(palette.darkBg.copy(alpha = 0.42f))
+                    )
+                }
+
+                // Editable Video End Boundary Line + Draggable END Handle
+                TimelineEndBoundaryOverlay(
+                    endMs = displayedProjectEndMs,
+                    isDragging = isDraggingProjectEnd,
+                    isCustomEnd = project.isDurationCustom,
+                    farthestClipEndMs = farthestClipEndMs,
+                    maxRunwayMs = maxOf(timelineRunwayDurationMs + 60_000L, 3_600_000L),
+                    pxPerSecond = pxPerSecond,
+                    isMagneticSnapEnabled = isMagneticSnapEnabled,
+                    playheadTimeProvider = playheadTimeProvider,
+                    allClipEdges = allClipEdges,
+                    onSnapGuideChange = { snapGuideTimeMs = it },
+                    onPreviewDrag = { dragging, previewMs ->
+                        isDraggingProjectEnd = dragging
+                        draftProjectEndMs = previewMs
+                    },
+                    onCommitEndMs = { committedMs ->
+                        isDraggingProjectEnd = false
+                        draftProjectEndMs = committedMs
+                        snapGuideTimeMs = null
+                        onUpdateProjectDuration(committedMs)
+                    },
+                    onTapHandle = { showEditEndDialog = true }
+                )
+
                 // Active Magnetic Snap Guide Line (GPU graphicsLayer translation — zero layout pass)
                 val activeSnap = snapGuideTimeMs
                 if (activeSnap != null) {
@@ -1384,13 +1463,129 @@ fun TimelineView(
                 TimelinePlayheadOverlay(
                     timeMsFlow = currentTimeMsFlow,
                     fallbackTimeMs = currentTimeMs,
-                    projectDurationMs = project.durationMs,
+                    projectDurationMs = maxOf(project.durationMs, displayedProjectEndMs),
                     pxPerSecond = pxPerSecond,
                     accentColor = palette.accentTertiary,
                     onSeek = onSeek
                 )
             }
         }
+    }
+
+    if (showEditEndDialog) {
+        var endInput by remember(project.durationMs, showEditEndDialog) {
+            mutableStateOf(formatEditableEndText(project.durationMs))
+        }
+        var dialogDurationMs by remember(project.durationMs, showEditEndDialog) {
+            mutableLongStateOf(project.durationMs)
+        }
+        AlertDialog(
+            onDismissRequest = { showEditEndDialog = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
+            title = { Text("Edit Video End") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (farthestClipEndMs > 0L) {
+                            "Current end: ${formatDurationWithTenths(dialogDurationMs)} • Farthest clip: ${formatDurationWithTenths(farthestClipEndMs)}"
+                        } else {
+                            "Current end: ${formatDurationWithTenths(dialogDurationMs)}"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = endInput,
+                        onValueChange = { raw ->
+                            endInput = raw.take(16)
+                            parseEditableEndToMs(raw)?.let { dialogDurationMs = it }
+                        },
+                        singleLine = true,
+                        label = { Text("End Time (seconds or MM:SS)") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("timeline_edit_end_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(-5_000L to "-5s", -1_000L to "-1s", 1_000L to "+1s", 5_000L to "+5s").forEach { (delta, lbl) ->
+                            Surface(
+                                color = palette.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, palette.border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val next = (dialogDurationMs + delta).coerceIn(1_000L, 86_400_000L)
+                                        dialogDurationMs = next
+                                        endInput = formatEditableEndText(next)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(lbl, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        color = palette.accentSecondary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.accentSecondary.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                onFitDurationToClips()
+                                showEditEndDialog = false
+                            }
+                            .testTag("timeline_edit_end_fit_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (farthestClipEndMs > 0L) {
+                                    "Snap to Farthest Clip (${formatDurationWithTenths(farthestClipEndMs)})"
+                                } else {
+                                    "Auto-Fit End to Clips"
+                                },
+                                color = palette.accentSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val finalMs = (parseEditableEndToMs(endInput) ?: dialogDurationMs).coerceIn(1_000L, 86_400_000L)
+                        onUpdateProjectDuration(finalMs)
+                        showEditEndDialog = false
+                    },
+                    modifier = Modifier.testTag("timeline_edit_end_save_button")
+                ) {
+                    Text("Set End")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditEndDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     val trackToQuickRename = quickRenamingTrack
@@ -1756,6 +1951,129 @@ private fun TimelinePlayheadOverlay(
     }
 }
 
+@Composable
+private fun TimelineEndBoundaryOverlay(
+    endMs: Long,
+    isDragging: Boolean,
+    isCustomEnd: Boolean,
+    farthestClipEndMs: Long,
+    maxRunwayMs: Long,
+    pxPerSecond: Float,
+    isMagneticSnapEnabled: Boolean,
+    playheadTimeProvider: () -> Long,
+    allClipEdges: List<Triple<String, Long, Long>>,
+    onSnapGuideChange: (Long?) -> Unit,
+    onPreviewDrag: (Boolean, Long) -> Unit,
+    onCommitEndMs: (Long) -> Unit,
+    onTapHandle: () -> Unit
+) {
+    val palette = studioPalette()
+    val currentEndMs by rememberUpdatedState(endMs)
+    val currentPxPerSecond by rememberUpdatedState(pxPerSecond)
+    val currentSnapEnabled by rememberUpdatedState(isMagneticSnapEnabled)
+    val currentAllEdges by rememberUpdatedState(allClipEdges)
+    val currentMaxRunway by rememberUpdatedState(maxRunwayMs)
+    val currentFarthestEnd by rememberUpdatedState(farthestClipEndMs)
+
+    val lineColor = if (isDragging) palette.accentTertiary else palette.accentSecondary
+
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                translationX = (endMs / 1000f * pxPerSecond).dp.toPx() - 24.dp.toPx()
+            }
+            .width(48.dp)
+            .fillMaxHeight()
+    ) {
+        // Vertical end boundary line spanning all tracks
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .fillMaxHeight()
+                .align(Alignment.TopCenter)
+                .background(lineColor.copy(alpha = if (isDragging) 1f else 0.85f))
+        )
+
+        // Draggable & tappable top "END" badge handle (48.dp touch target width)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .align(Alignment.TopCenter)
+                .minimumInteractiveComponentSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { onTapHandle() }
+                }
+                .pointerInput(Unit) {
+                    var originEnd = 0L
+                    var accumPx = 0f
+                    var latestMs = 0L
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            originEnd = currentEndMs
+                            latestMs = originEnd
+                            accumPx = 0f
+                            onPreviewDrag(true, originEnd)
+                        },
+                        onDragEnd = {
+                            onCommitEndMs(latestMs)
+                        },
+                        onDragCancel = {
+                            onSnapGuideChange(null)
+                            onPreviewDrag(false, originEnd)
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val pxSec = currentPxPerSecond * density
+                            accumPx += dragAmount
+                            val rawMs = (originEnd + (accumPx / pxSec * 1000f).roundToLong())
+                                .coerceIn(1_000L, currentMaxRunway.coerceAtLeast(60_000L))
+                            val edgesWithFarthest = if (currentFarthestEnd > 0L) {
+                                currentAllEdges + Triple("__farthest__", currentFarthestEnd, currentFarthestEnd)
+                            } else {
+                                currentAllEdges
+                            }
+                            val (snapped, guide) = computeMagneticSnapTime(
+                                rawStartMs = rawMs,
+                                clipDurationMs = 0L,
+                                clipId = "__project_end__",
+                                playheadTimeMs = playheadTimeProvider(),
+                                projectDurationMs = currentMaxRunway,
+                                allClipEdges = edgesWithFarthest,
+                                enabled = currentSnapEnabled
+                            )
+                            latestMs = snapped.coerceIn(1_000L, 86_400_000L)
+                            onSnapGuideChange(guide)
+                            onPreviewDrag(true, latestMs)
+                        }
+                    )
+                }
+                .testTag("timeline_end_handle"),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Surface(
+                color = if (isDragging) palette.accentTertiary else palette.accentSecondary,
+                shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp, topStart = 2.dp, topEnd = 2.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f))
+            ) {
+                val label = when {
+                    isDragging -> formatDurationWithTenths(endMs)
+                    isCustomEnd -> "END*"
+                    else -> "END"
+                }
+                Text(
+                    text = label,
+                    color = Color.Black,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
 internal fun computeMagneticSnapTime(
     rawStartMs: Long,
     clipDurationMs: Long,
@@ -1772,7 +2090,7 @@ internal fun computeMagneticSnapTime(
     val targets = mutableListOf<Long>()
     targets.add(0L)
     targets.add(playheadTimeMs)
-    val maxSec = (projectDurationMs / 1000L).toInt().coerceAtMost(600)
+    val maxSec = (projectDurationMs / 1000L).toInt().coerceIn(1, 3600)
     for (s in 1..maxSec) {
         targets.add(s * 1000L)
     }
@@ -2506,7 +2824,7 @@ private fun TrackRow(
                                             allClipEdges = currentAllClipEdges,
                                             enabled = currentIsMagneticSnapEnabled
                                         )
-                                        val newDur = (snappedEnd - originStart).coerceIn(300L, 600_000L)
+                                        val newDur = (snappedEnd - originStart).coerceIn(300L, 3_600_000L)
                                         trimDurationMs = newDur
                                         currentOnSnapGuideChange(guide)
                                     }

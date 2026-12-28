@@ -300,11 +300,66 @@ class ProjectRepository(
         }
     }
 
+    private fun resolveTimelineDuration(
+        current: Project,
+        updatedTracks: List<Track>
+    ): Long {
+        val farthestEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: 0L
+        if (!current.isDurationCustom) {
+            return if (farthestEnd > 0L) {
+                farthestEnd.coerceAtLeast(300L)
+            } else {
+                10_000L
+            }
+        }
+        return current.durationMs.coerceIn(1_000L, 86_400_000L)
+    }
+
+    fun setProjectDuration(
+        durationMs: Long,
+        isCustom: Boolean = true,
+        coalesceIntervalMs: Long = 0L
+    ) {
+        val cur = _currentProject.value
+        val safeDuration = durationMs.coerceIn(1_000L, 86_400_000L)
+        if (cur.durationMs == safeDuration && cur.isDurationCustom == isCustom) return
+        updateCurrentProject(
+            updated = cur.copy(
+                durationMs = safeDuration,
+                isDurationCustom = isCustom
+            ),
+            actionDescription = if (isCustom) {
+                "Set Video End (${ProjectMappers.formatDuration(safeDuration)})"
+            } else {
+                "Fit Video End to Clips"
+            },
+            coalesceIntervalMs = coalesceIntervalMs
+        )
+    }
+
+    fun fitProjectDurationToFarthestClip() {
+        val cur = _currentProject.value
+        val target = cur.resolvedAutoDurationMs(emptyFallbackMs = 10_000L)
+        if (cur.durationMs == target && !cur.isDurationCustom) return
+        updateCurrentProject(
+            updated = cur.copy(
+                durationMs = target,
+                isDurationCustom = false
+            ),
+            actionDescription = "Fit Video End to Farthest Clip"
+        )
+    }
+
     fun selectProject(projectId: String) {
         val found = _projects.value.find { it.id == projectId }
         if (found != null) {
             actionStack.clear()
-            _currentProject.value = found
+            val normalized = if (!found.isDurationCustom) {
+                found.copy(durationMs = found.resolvedAutoDurationMs(found.durationMs))
+            } else {
+                found
+            }
+            _currentProject.value = normalized
         }
     }
 
@@ -448,13 +503,19 @@ class ProjectRepository(
     }
 
     fun createNewProject(project: Project) {
-        locallyDeletedIds.remove(project.id)
-        val updatedList = listOf(project) + _projects.value
+        val normalizedProject = if (!project.isDurationCustom) {
+            val resolved = project.resolvedAutoDurationMs(emptyFallbackMs = project.durationMs.coerceAtLeast(1_000L))
+            if (resolved != project.durationMs) project.copy(durationMs = resolved) else project
+        } else {
+            project
+        }
+        locallyDeletedIds.remove(normalizedProject.id)
+        val updatedList = listOf(normalizedProject) + _projects.value
         _projects.value = updatedList
         actionStack.clear()
-        _currentProject.value = project
+        _currentProject.value = normalizedProject
 
-        val entity = ProjectMappers.toEntity(project)
+        val entity = ProjectMappers.toEntity(normalizedProject)
         if (projectDao != null) {
             scope.launch {
                 projectDao.insertProject(entity)
@@ -537,7 +598,7 @@ class ProjectRepository(
             )
             cur.tracks + newTrack
         }
-        val updatedDurationMs = maxOf(cur.durationMs, finalClip.endTimeMs)
+        val updatedDurationMs = resolveTimelineDuration(cur, updatedTracks)
         val label = if (clip.title.isNotBlank()) "Add '${clip.title}'" else "Add ${clip.type.label}"
         updateCurrentProject(cur.copy(tracks = updatedTracks, durationMs = updatedDurationMs), label)
     }
@@ -582,8 +643,9 @@ class ProjectRepository(
                 }
                 track.copy(clips = updatedClips)
             }
+            val updatedDurationMs = resolveTimelineDuration(cur, updatedTracks)
             updateCurrentProject(
-                updated = cur.copy(tracks = updatedTracks),
+                updated = cur.copy(tracks = updatedTracks, durationMs = updatedDurationMs),
                 actionDescription = actionDescription,
                 coalesceIntervalMs = coalesceIntervalMs,
                 deferPersistence = deferPersistence
@@ -618,7 +680,10 @@ class ProjectRepository(
                 track.copy(clips = newClips)
             } else track
         }
-        updateCurrentProject(cur.copy(tracks = updatedTracks), "Split Clip")
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
+            "Split Clip"
+        )
     }
 
     fun splitClipIntoParts(clipId: String, partCount: Int) {
@@ -662,7 +727,10 @@ class ProjectRepository(
                 track
             }
         }
-        updateCurrentProject(cur.copy(tracks = updatedTracks), "Split into $count Parts")
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
+            "Split into $count Parts"
+        )
     }
 
     fun toggleClipLink(clipId: String): Boolean? {
@@ -802,7 +870,10 @@ class ProjectRepository(
         val updatedTracks = cur.tracks.toMutableList().apply {
             add(sourceTrackIdx + 1, newTrack)
         }
-        updateCurrentProject(cur.copy(tracks = updatedTracks), "Duplicate '${clip.title}' to New Layer")
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
+            "Duplicate '${clip.title}' to New Layer"
+        )
         return duplicated.id
     }
 
@@ -820,7 +891,10 @@ class ProjectRepository(
             track.copy(clips = track.clips.filter { it.id != clipId })
         }
         val label = if (deletedClip != null) "Delete '${deletedClip.title}'" else "Delete Clip"
-        updateCurrentProject(cur.copy(tracks = updatedTracks), label)
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
+            label
+        )
     }
 
     fun toggleKeyframe(clipId: String, property: AnimatableProperty, playheadTimeMs: Long, currentValue: Float) {
@@ -1638,9 +1712,8 @@ class ProjectRepository(
                 }
             )
         }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
         updateCurrentProject(
-            cur.copy(tracks = updatedTracks, durationMs = maxOf(cur.durationMs, maxEnd)),
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
             "Move Clip",
             coalesceIntervalMs = 250L
         )
@@ -1676,9 +1749,8 @@ class ProjectRepository(
                 else -> track
             }
         }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
         updateCurrentProject(
-            cur.copy(tracks = updatedTracks, durationMs = maxOf(cur.durationMs, maxEnd)),
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
             "Move '${clip.title}' to '${targetTrack.name}'"
         )
         return true
@@ -1695,7 +1767,7 @@ class ProjectRepository(
         val cur = _currentProject.value
         val existingClip = cur.findClip(clipId) ?: return
         val newDuration = if (adjustDuration && existingClip.speed > 0f) {
-            ((existingClip.durationMs * existingClip.speed) / safeSpeed).toLong().coerceIn(300L, 600_000L)
+            ((existingClip.durationMs * existingClip.speed) / safeSpeed).toLong().coerceIn(300L, 3_600_000L)
         } else {
             existingClip.durationMs
         }
@@ -1733,8 +1805,7 @@ class ProjectRepository(
                 }
             )
         }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
-        val newProjDur = maxOf(cur.durationMs, maxEnd)
+        val newProjDur = resolveTimelineDuration(cur, updatedTracks)
         updateCurrentProject(
             cur.copy(tracks = updatedTracks, durationMs = newProjDur),
             "Clip Speed ${String.format(java.util.Locale.US, "%.2fx", safeSpeed)}",
@@ -1891,7 +1962,7 @@ class ProjectRepository(
             type = com.kidgamer0022.VEXORA1.pro.model.ClipType.AUDIO,
             colorHex = track.coverColorHex,
             startTimeMs = playheadTimeMs,
-            durationMs = (track.durationSec * 1000L).coerceAtMost(cur.durationMs - playheadTimeMs).coerceAtLeast(4000L),
+            durationMs = (track.durationSec * 1000L).coerceAtLeast(4000L),
             volume = 0.9f,
             waveformSamples = track.waveformSamples
         )
@@ -1910,7 +1981,10 @@ class ProjectRepository(
             cur.tracks + createdTrack
         }
 
-        updateCurrentProject(cur.copy(tracks = updatedTracks), "Import Music (${track.title})")
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
+            "Import Music (${track.title})"
+        )
     }
 
     // --- VOICE-OVER RECORDING IMPORT ---
@@ -1945,7 +2019,7 @@ class ProjectRepository(
             cur.tracks + createdTrack
         }
 
-        val updatedDuration = maxOf(cur.durationMs, playheadTimeMs + voiceOver.durationMs)
+        val updatedDuration = resolveTimelineDuration(cur, updatedTracks)
         updateCurrentProject(
             cur.copy(tracks = updatedTracks, durationMs = updatedDuration),
             "Record ${voiceOver.title}"
@@ -1958,8 +2032,8 @@ class ProjectRepository(
         val textTrack = cur.tracks.find { it.type == TrackType.TEXT_STICKER }
 
         val newClips = captions.mapIndexed { index, cap ->
-            val clipStartTime = (baseTimeMs + cap.startOffsetMs).coerceIn(0L, (cur.durationMs - 500L).coerceAtLeast(0L))
-            val clipDur = cap.durationMs.coerceAtMost(cur.durationMs - clipStartTime).coerceAtLeast(600L)
+            val clipStartTime = (baseTimeMs + cap.startOffsetMs).coerceAtLeast(0L)
+            val clipDur = cap.durationMs.coerceAtLeast(600L)
             ClipItem(
                 id = UUID.randomUUID().toString(),
                 trackId = textTrack?.id ?: "track_text_captions",
@@ -1997,7 +2071,10 @@ class ProjectRepository(
             cur.tracks + createdTrack
         }
 
-        updateCurrentProject(cur.copy(tracks = updatedTracks), "Add AI Captions (${captions.size})")
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
+            "Add AI Captions (${captions.size})"
+        )
     }
 
     // --- CLIP-SELECTED DOCK ACTIONS ---
@@ -2268,7 +2345,10 @@ class ProjectRepository(
         }
 
         val actionLabel = if (targetType == TrackType.OVERLAY) "Move '${clip.title}' to Overlay" else "Move '${clip.title}' to Main Track"
-        updateCurrentProject(cur.copy(tracks = finalTracks), actionLabel)
+        updateCurrentProject(
+            cur.copy(tracks = finalTracks, durationMs = resolveTimelineDuration(cur, finalTracks)),
+            actionLabel
+        )
         return targetType
     }
 
@@ -2320,9 +2400,8 @@ class ProjectRepository(
                 track.copy(clips = rebuilt)
             }
         }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
         updateCurrentProject(
-            cur.copy(tracks = updatedTracks, durationMs = maxOf(cur.durationMs, maxEnd)),
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
             "Freeze Frame '${clip.title}'"
         )
         return frozenClip
@@ -2535,9 +2614,8 @@ class ProjectRepository(
         if (cur.tracks.size <= 1) return false
         val target = cur.tracks.find { it.id == trackId } ?: return false
         val updatedTracks = cur.tracks.filterNot { it.id == trackId }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
         updateCurrentProject(
-            cur.copy(tracks = updatedTracks, durationMs = maxOf(5000L, maxEnd)),
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
             "Delete Layer '${target.name}'"
         )
         return true
@@ -2554,13 +2632,13 @@ class ProjectRepository(
         val clip = cur.findClip(clipId) ?: return
         val baseClipDur = clip.durationMs.coerceAtLeast(300L)
         val clampedStart = if (extendClipToFit) {
-            startOffsetMs.coerceIn(0L, 600_000L)
+            startOffsetMs.coerceIn(0L, 3_600_000L)
         } else {
             startOffsetMs.coerceIn(0L, (baseClipDur - 200L).coerceAtLeast(0L))
         }
         val maxAllowedDur = (baseClipDur - clampedStart).coerceAtLeast(200L)
         val clampedDuration = if (extendClipToFit) {
-            durationMs?.coerceIn(200L, 600_000L)
+            durationMs?.coerceIn(200L, 3_600_000L)
         } else {
             durationMs?.coerceIn(200L, maxAllowedDur)
         }
@@ -2591,11 +2669,10 @@ class ProjectRepository(
                 }
             )
         }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
         updateCurrentProject(
             cur.copy(
                 tracks = updatedTracks,
-                durationMs = maxOf(cur.durationMs, maxEnd)
+                durationMs = resolveTimelineDuration(cur, updatedTracks)
             ),
             "Move Effect Window",
             coalesceIntervalMs = 150L
@@ -2621,7 +2698,7 @@ class ProjectRepository(
     fun moveClipTiming(clipId: String, newStartTimeMs: Long, newDurationMs: Long) {
         val cur = _currentProject.value
         val clampedStart = newStartTimeMs.coerceAtLeast(0L)
-        val clampedDur = newDurationMs.coerceIn(300L, 600_000L)
+        val clampedDur = newDurationMs.coerceIn(300L, 3_600_000L)
         val updatedTracks = cur.tracks.map { track ->
             track.copy(
                 clips = track.clips.map { clip ->
@@ -2629,9 +2706,8 @@ class ProjectRepository(
                 }
             )
         }
-        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
         updateCurrentProject(
-            cur.copy(tracks = updatedTracks, durationMs = maxOf(cur.durationMs, maxEnd)),
+            cur.copy(tracks = updatedTracks, durationMs = resolveTimelineDuration(cur, updatedTracks)),
             "Move Clip Timing",
             coalesceIntervalMs = 200L
         )

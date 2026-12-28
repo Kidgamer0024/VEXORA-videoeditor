@@ -56,7 +56,7 @@ object Studio3DObjectStore {
             id = "obj3d_${UUID.randomUUID().toString().take(8)}",
             name = cleanName,
             config = config,
-            durationMs = durationMs.coerceIn(1000L, 60_000L),
+            durationMs = durationMs.coerceIn(1000L, 3_600_000L),
             keyframes = keyframes.sortedBy { it.timeMs },
             sceneObjects = sceneObjects,
             createdAt = System.currentTimeMillis()
@@ -283,7 +283,7 @@ object Studio3DObjectStore {
                             id = obj.optString("id", UUID.randomUUID().toString()),
                             name = obj.optString("name", defaultNameFor(cfg)),
                             config = cfg,
-                            durationMs = obj.optLong("durationMs", 5000L).coerceIn(1000L, 60_000L),
+                            durationMs = obj.optLong("durationMs", 5000L).coerceIn(1000L, 3_600_000L),
                             keyframes = kfs,
                             sceneObjects = sceneObjs,
                             createdAt = obj.optLong("createdAt", 0L)

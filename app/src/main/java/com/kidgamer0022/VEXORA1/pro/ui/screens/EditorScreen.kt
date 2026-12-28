@@ -85,6 +85,7 @@ import com.kidgamer0022.VEXORA1.pro.model.AspectRatio
 import com.kidgamer0022.VEXORA1.pro.model.ClipType
 import com.kidgamer0022.VEXORA1.pro.model.ColorGradingSettings
 import com.kidgamer0022.VEXORA1.pro.model.ExportResolution
+import com.kidgamer0022.VEXORA1.pro.model.FrameRate
 import com.kidgamer0022.VEXORA1.pro.model.TrackType
 import com.kidgamer0022.VEXORA1.pro.ui.EditorToolTab
 import com.kidgamer0022.VEXORA1.pro.ui.EditorViewModel
@@ -1032,6 +1033,8 @@ fun EditorScreen(
                                 showAssistBar = !isSimpleUi,
                                 showKeyframeControls = !isSimpleUi,
                                 showLiveRamToggle = !isSimpleUi,
+                                onUpdateProjectDuration = { newEndMs -> viewModel.updateProjectDuration(newEndMs, isCustom = true) },
+                                onFitDurationToClips = { viewModel.fitProjectDurationToFarthestClip() },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -1449,6 +1452,7 @@ fun EditorScreen(
                 },
                 onRemoveBatchJob = { jobId -> viewModel.removeBatchJob(jobId) },
                 onRunBatchExport = { ctx -> viewModel.runBatchExportQueue(ctx) },
+                onFitDurationToClips = { viewModel.fitProjectDurationToFarthestClip() },
                 onDismiss = { viewModel.setShowExport(false) }
             )
         }
@@ -1628,14 +1632,23 @@ fun EditorScreen(
         }
 
         if (showVideoSettingsDialog) {
+            var stagedSpec: Triple<ExportResolution, FrameRate, AspectRatio>? = null
+            var stagedBgHex: Long? = null
             ProjectVideoSettingsDialog(
                 project = project,
                 onApply = { resolution, frameRate, aspectRatio, bgColorHex ->
+                    stagedSpec = Triple(resolution, frameRate, aspectRatio)
+                    stagedBgHex = bgColorHex
+                },
+                onUpdateDuration = { durMs, isCustom ->
+                    val spec = stagedSpec
                     viewModel.updateProjectVideoSettings(
-                        resolution = resolution,
-                        frameRate = frameRate,
-                        aspectRatio = aspectRatio,
-                        previewBgColorHex = bgColorHex
+                        resolution = spec?.first ?: project.resolution,
+                        frameRate = spec?.second ?: project.frameRate,
+                        aspectRatio = spec?.third ?: project.aspectRatio,
+                        previewBgColorHex = if (spec != null) stagedBgHex else project.previewBgColorHex,
+                        durationMs = durMs,
+                        isDurationCustom = isCustom
                     )
                 },
                 onDismiss = { showVideoSettingsDialog = false }
