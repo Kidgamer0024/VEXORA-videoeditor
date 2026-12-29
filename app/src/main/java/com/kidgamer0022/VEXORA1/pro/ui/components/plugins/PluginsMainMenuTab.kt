@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SettingsApplications
 import androidx.compose.material.icons.filled.Subtitles
@@ -454,13 +453,6 @@ fun PluginsMainMenuTab(
                 pack = pack,
                 isEnabled = isEnabled,
                 onTogglePack = { PluginFeaturePackStore.toggle(context, pack.id) },
-                onExecuteAction = { action ->
-                    if (!isEnabled && !pack.isCore) {
-                        PluginFeaturePackStore.toggle(context, pack.id)
-                    }
-                    browsingPackId = null
-                    onExecutePackAction(action)
-                },
                 onDismiss = { browsingPackId = null }
             )
         }
@@ -565,7 +557,6 @@ private fun PluginPackDetailsDialog(
     pack: PluginFeaturePack,
     isEnabled: Boolean,
     onTogglePack: () -> Unit,
-    onExecuteAction: (PluginPackActionId) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = studioPalette()
@@ -856,57 +847,21 @@ private fun PluginPackDetailsDialog(
                     }
                 }
 
-                HorizontalDivider(color = palette.border)
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (!pack.isCore) {
-                        OutlinedButton(
-                            onClick = onTogglePack,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("plugin_detail_toggle_${pack.id}")
-                        ) {
-                            Text(
-                                text = if (isEnabled) "Disable Pack" else "Enable Pack",
-                                color = palette.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = { onExecuteAction(pack.primaryAction) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = Color(0xFF0A0F16)
-                        ),
+                if (!pack.isCore) {
+                    HorizontalDivider(color = palette.border)
+                    OutlinedButton(
+                        onClick = onTogglePack,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("plugin_primary_${pack.id}")
+                            .testTag("plugin_detail_toggle_${pack.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                        Text(
+                            text = if (isEnabled) "Disable Pack" else "Enable Pack",
+                            color = palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(pack.actionLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    val secondaryAction = pack.secondaryAction
-                    val secondaryLabel = pack.secondaryActionLabel
-                    if (secondaryAction != null && secondaryLabel != null) {
-                        TextButton(
-                            onClick = { onExecuteAction(secondaryAction) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("plugin_secondary_${pack.id}")
-                        ) {
-                            Text(secondaryLabel, color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
                     }
                 }
             }
