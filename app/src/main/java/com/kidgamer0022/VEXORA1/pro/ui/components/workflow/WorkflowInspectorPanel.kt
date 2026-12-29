@@ -77,6 +77,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kidgamer0022.VEXORA1.pro.data.local.ProjectJsonCodec
 import com.kidgamer0022.VEXORA1.pro.engine.CommandPaletteEngine
 import com.kidgamer0022.VEXORA1.pro.engine.DiagnosticBundleEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackStore
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectAssetCategory
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectAssetScanner
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectGraphEngine
@@ -113,6 +115,11 @@ fun WorkflowInspectorPanel(
     val queueJobs by viewModel.batchExportQueue.collectAsStateWithLifecycle()
     val isQueueRunning by viewModel.isBatchExporting.collectAsStateWithLifecycle()
     val relinkReport by viewModel.lastRelinkReport.collectAsStateWithLifecycle()
+    val enabledPackIds by PluginFeaturePackStore.enabledPackIds.collectAsStateWithLifecycle()
+    val isVfxEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_VFX_COMPOSITING)
+    val isTitlesEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_TITLES_SUBTITLES)
+    val isDeliveryEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_DELIVERY_RENDER)
+    val isAutomationEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_AUTOMATION_DIAGNOSTICS)
 
     LaunchedEffect(project.id) {
         viewModel.refreshProjectVersions(context)
@@ -737,7 +744,7 @@ fun WorkflowInspectorPanel(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Conditional steps, dry-run & history",
+                            text = if (isAutomationEnabled) "Conditional steps, dry-run & history" else "Disabled — enable Automation plugin in Plugins",
                             color = palette.textMuted,
                             fontSize = 9.sp,
                             maxLines = 1,
@@ -747,6 +754,7 @@ fun WorkflowInspectorPanel(
                 }
                 OutlinedButton(
                     onClick = { showMacrosDialog = true },
+                    enabled = isAutomationEnabled,
                     shape = uiConfig.buttonShape,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
@@ -754,11 +762,11 @@ fun WorkflowInspectorPanel(
                         .minimumInteractiveComponentSize()
                         .testTag("workflow_open_macros_btn")
                 ) {
-                    Text("Open", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (isAutomationEnabled) "Open" else "Off", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        if (showMacrosDialog) {
+        if (showMacrosDialog && isAutomationEnabled) {
             WorkflowMacroDialog(
                 project = project,
                 viewModel = viewModel,
@@ -800,6 +808,7 @@ fun WorkflowInspectorPanel(
                 ) {
                     OutlinedButton(
                         onClick = { showLayerMatrixDialog = true },
+                        enabled = isVfxEnabled,
                         shape = uiConfig.buttonShape,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
@@ -810,10 +819,11 @@ fun WorkflowInspectorPanel(
                     ) {
                         Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Layers & FX", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (isVfxEnabled) "Layers & FX" else "VFX Off", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { showReviewMarkersDialog = true },
+                        enabled = isTitlesEnabled,
                         shape = uiConfig.buttonShape,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
@@ -824,19 +834,19 @@ fun WorkflowInspectorPanel(
                     ) {
                         Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Chapters & Notes", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (isTitlesEnabled) "Chapters & Notes" else "Captions Off", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
             }
         }
-        if (showLayerMatrixDialog) {
+        if (showLayerMatrixDialog && isVfxEnabled) {
             LayerMatrixDialog(
                 project = project,
                 viewModel = viewModel,
                 onDismiss = { showLayerMatrixDialog = false }
             )
         }
-        if (showReviewMarkersDialog) {
+        if (showReviewMarkersDialog && isTitlesEnabled) {
             ReviewMarkersDialog(
                 project = project,
                 viewModel = viewModel,
@@ -962,6 +972,7 @@ fun WorkflowInspectorPanel(
                             deliveryInitialTab = 0
                             showDeliverySubtitlesDialog = true
                         },
+                        enabled = isDeliveryEnabled,
                         shape = uiConfig.buttonShape,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
@@ -972,7 +983,7 @@ fun WorkflowInspectorPanel(
                     ) {
                         Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("QA & SRT", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (isDeliveryEnabled) "QA & SRT" else "Delivery Off", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
             }
@@ -984,7 +995,7 @@ fun WorkflowInspectorPanel(
                 onDismiss = { showStoryboardDialog = false }
             )
         }
-        if (showDeliverySubtitlesDialog) {
+        if (showDeliverySubtitlesDialog && isDeliveryEnabled) {
             DeliveryQaAndSubtitlesDialog(
                 project = project,
                 viewModel = viewModel,

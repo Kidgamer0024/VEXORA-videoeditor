@@ -98,11 +98,22 @@ data class PackCatalogSummary(
  * Kotlin Plugin Feature Packs. Zero dynamic code loading (.dex/.jar/.so).
  */
 object PluginFeaturePackEngine {
-    const val PLUGIN_PLATFORM_VERSION = "1.81"
+    const val PLUGIN_PLATFORM_VERSION = "1.82"
     const val EXPECTED_ACTION_MATRIX_TOTAL = 100_000
     const val EXPECTED_DOMAIN_SUITE_TOTAL = 40_261
     const val EXPECTED_SUBSYSTEM_TOTAL = 7_200
     const val EXPECTED_GRAND_TOTAL = 147_461
+
+    const val PACK_CORE_PROJECT = "pack_core_project"
+    const val PACK_TIMELINE_STORYBOARD = "pack_timeline_storyboard"
+    const val PACK_VFX_COMPOSITING = "pack_vfx_compositing"
+    const val PACK_COLOR_SCIENCE = "pack_color_science"
+    const val PACK_AUDIO_DSP = "pack_audio_dsp"
+    const val PACK_3D_SPATIAL = "pack_3d_spatial"
+    const val PACK_TITLES_SUBTITLES = "pack_titles_subtitles"
+    const val PACK_TEMPLATES_ASSETS = "pack_templates_assets"
+    const val PACK_DELIVERY_RENDER = "pack_delivery_render"
+    const val PACK_AUTOMATION_DIAGNOSTICS = "pack_automation_diagnostics"
 
     val packs: List<PluginFeaturePack> = listOf(
         PluginFeaturePack(
@@ -143,7 +154,7 @@ object PluginFeaturePackEngine {
             description = "Transitions, visual effects stacks, layer masking, chroma compositing, trackers, and batch layer controls.",
             accentColorHex = 0xFF7C4DFFL,
             isCore = false,
-            defaultEnabled = true,
+            defaultEnabled = false,
             includedModules = listOf("Layers & FX Matrix", "Green Screen Rig", "Mask & Blend Ops", "Track Controls"),
             primaryAction = PluginPackActionId.OPEN_LAYER_MATRIX,
             actionLabel = "Layers & FX Matrix",
@@ -173,7 +184,7 @@ object PluginFeaturePackEngine {
             description = "Multi-track mixing, voice isolation, EQ/dynamics, loudness targeting, beat detection, and audio-reactive layers.",
             accentColorHex = 0xFF00E676L,
             isCore = false,
-            defaultEnabled = true,
+            defaultEnabled = false,
             includedModules = listOf("Podcast Starter", "Beat Montage", "Loudness Specs", "Audio Routing"),
             primaryAction = PluginPackActionId.CREATE_TEMPLATE_PODCAST,
             actionLabel = "Podcast Starter",
@@ -188,7 +199,7 @@ object PluginFeaturePackEngine {
             description = "Interactive 3D scene maker, primitives, materials, lighting rigs, camera paths, depth maps, and spatial layers.",
             accentColorHex = 0xFF18FFFFL,
             isCore = false,
-            defaultEnabled = true,
+            defaultEnabled = false,
             includedModules = listOf("3D Scene Maker", "Materials & Lighting", "3D Product Template", "Spatial Specs"),
             primaryAction = PluginPackActionId.OPEN_STUDIO_3D,
             actionLabel = "Launch 3D Studio",
@@ -233,7 +244,7 @@ object PluginFeaturePackEngine {
             description = "Pre-export readiness audits, codec & container profiles, render queue orchestration, and portable project packages.",
             accentColorHex = 0xFFFF5252L,
             isCore = false,
-            defaultEnabled = true,
+            defaultEnabled = false,
             includedModules = listOf("Export Video", "Pre-Export QA", "Portable Bundle", "Codec Profiles"),
             primaryAction = PluginPackActionId.OPEN_EXPORT,
             actionLabel = "Export Project",
@@ -270,6 +281,78 @@ object PluginFeaturePackEngine {
     val subsystemTotal: Int get() = packs.sumOf { it.subsystemCount }
 
     fun getPack(packId: String): PluginFeaturePack? = packs.firstOrNull { it.id == packId }
+
+    fun isPackEnabled(enabledIds: Set<String>, packId: String): Boolean {
+        if (packId in corePackIds) return true
+        return packId in enabledIds
+    }
+
+    fun requiredPackForCommand(actionId: String): String? = when (actionId) {
+        CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX -> PACK_VFX_COMPOSITING
+        CommandPaletteEngine.ACTION_OPEN_MARKERS -> PACK_TITLES_SUBTITLES
+        CommandPaletteEngine.ACTION_VIDEO_LIBRARY -> PACK_TEMPLATES_ASSETS
+        CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES -> PACK_DELIVERY_RENDER
+        CommandPaletteEngine.ACTION_OPEN_MACROS,
+        CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS -> PACK_AUTOMATION_DIAGNOSTICS
+        else -> null
+    }
+
+    fun isCommandAllowed(actionId: String, enabledIds: Set<String>): Boolean {
+        val required = requiredPackForCommand(actionId) ?: return true
+        return isPackEnabled(enabledIds, required)
+    }
+
+    fun requiredPackForToolTab(tabName: String): String? = when (tabName) {
+        "MASKING" -> PACK_VFX_COMPOSITING
+        "COLOR_GRADING" -> PACK_COLOR_SCIENCE
+        "MODEL_3D" -> PACK_3D_SPATIAL
+        else -> null
+    }
+
+    fun requiredPackForAddLayerTab(tabName: String): String? = when (tabName) {
+        "AUDIO" -> PACK_AUDIO_DSP
+        "TEMPLATES" -> PACK_TEMPLATES_ASSETS
+        else -> null
+    }
+
+    fun requiredPackForAddSideTool(toolName: String): String? = when (toolName) {
+        "TEXT" -> PACK_TITLES_SUBTITLES
+        else -> null
+    }
+
+    fun requiredPackForDockOption(optionName: String): String? = when (optionName) {
+        "EFFECTS",
+        "CLIP_EFFECTS",
+        "CLIP_FX_OPTIONS",
+        "CLIP_ANIMATIONS",
+        "CLIP_MASK",
+        "CLIP_OUTLINE",
+        "VIDEO_CHROMA_KEY",
+        "REMOVE_BG",
+        "UPSCALE" -> PACK_VFX_COMPOSITING
+
+        "FILTERS",
+        "COLORIZE" -> PACK_COLOR_SCIENCE
+
+        "AUDIO",
+        "CLIP_VOLUME",
+        "AUDIO_EQ",
+        "AUDIO_DUCKING",
+        "AUDIO_REVERB",
+        "AUDIO_PAN",
+        "AUDIO_GATE",
+        "AUDIO_PITCH",
+        "AUDIO_ENVELOPE",
+        "AUDIO_BEAT_VIZ" -> PACK_AUDIO_DSP
+
+        "DEPTH_CLOUD" -> PACK_3D_SPATIAL
+
+        "TEXT",
+        "CAPTIONS",
+        "VIDEO_MARKERS" -> PACK_TITLES_SUBTITLES
+
+        else -> null
+    }
 
     fun sanitizeEnabledIds(rawIds: Set<String>): Set<String> {
         val validIds = packs.map { it.id }.toSet()

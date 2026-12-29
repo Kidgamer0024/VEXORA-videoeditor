@@ -23,10 +23,10 @@ import org.robolectric.annotation.Config
 class VexoraPluginPacksTest {
 
     @Test
-    fun versionIsUpdatedTo181() {
-        assertEquals("1.81", BuildConfig.VERSION_NAME)
-        assertEquals(7, BuildConfig.VERSION_CODE)
-        assertEquals("1.81", PluginFeaturePackEngine.PLUGIN_PLATFORM_VERSION)
+    fun versionIsUpdatedTo182() {
+        assertEquals("1.82", BuildConfig.VERSION_NAME)
+        assertEquals(8, BuildConfig.VERSION_CODE)
+        assertEquals("1.82", PluginFeaturePackEngine.PLUGIN_PLATFORM_VERSION)
     }
 
     @Test
@@ -54,6 +54,7 @@ class VexoraPluginPacksTest {
 
     @Test
     fun enableDisableProtectsCorePacksAndUpdatesSummary() {
+        assertEquals(PluginFeaturePackEngine.corePackIds, PluginFeaturePackEngine.defaultEnabledIds)
         val all = PluginFeaturePackEngine.enableAll()
         assertEquals(10, all.size)
         assertEquals(147_461, PluginFeaturePackEngine.enabledFeatureCount(all))
@@ -166,5 +167,46 @@ class VexoraPluginPacksTest {
         val coreOnly = PluginFeaturePackStore.coreOnly(context)
         assertEquals(PluginFeaturePackEngine.corePackIds, coreOnly)
         assertEquals(PluginFeaturePackEngine.corePackIds, PluginFeaturePackStore.load(context))
+    }
+
+    @Test
+    fun pluginGatingDisablesMappedFeaturesAcrossAllSurfaces() {
+        val coreOnly = PluginFeaturePackEngine.coreOnly()
+
+        // Core packs always remain enabled
+        assertTrue(PluginFeaturePackEngine.isPackEnabled(coreOnly, PluginFeaturePackEngine.PACK_CORE_PROJECT))
+        assertTrue(PluginFeaturePackEngine.isPackEnabled(coreOnly, PluginFeaturePackEngine.PACK_TIMELINE_STORYBOARD))
+
+        // Optional packs are disabled in core-only mode
+        assertFalse(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX, coreOnly))
+        assertFalse(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_OPEN_MARKERS, coreOnly))
+        assertFalse(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_VIDEO_LIBRARY, coreOnly))
+        assertFalse(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES, coreOnly))
+        assertFalse(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_OPEN_MACROS, coreOnly))
+        assertFalse(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS, coreOnly))
+
+        // Core commands stay allowed
+        assertTrue(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_FIT_VIDEO_END, coreOnly))
+        assertTrue(PluginFeaturePackEngine.isCommandAllowed(CommandPaletteEngine.ACTION_OPEN_STORYBOARD_BINS, coreOnly))
+
+        // Command palette search respects enabledPackIds
+        val filtered = CommandPaletteEngine.searchCommands(query = "macro", enabledPackIds = coreOnly)
+        assertFalse(filtered.any { it.id == CommandPaletteEngine.ACTION_OPEN_MACROS })
+        val enabledAll = PluginFeaturePackEngine.enableAll()
+        val withMacro = CommandPaletteEngine.searchCommands(query = "macro", enabledPackIds = enabledAll)
+        assertTrue(withMacro.any { it.id == CommandPaletteEngine.ACTION_OPEN_MACROS })
+
+        // Tool tabs, add-layer tabs, side tools, and dock options map to expected packs
+        assertEquals(PluginFeaturePackEngine.PACK_COLOR_SCIENCE, PluginFeaturePackEngine.requiredPackForToolTab("COLOR_GRADING"))
+        assertEquals(PluginFeaturePackEngine.PACK_3D_SPATIAL, PluginFeaturePackEngine.requiredPackForToolTab("MODEL_3D"))
+        assertEquals(PluginFeaturePackEngine.PACK_VFX_COMPOSITING, PluginFeaturePackEngine.requiredPackForToolTab("MASKING"))
+        assertEquals(PluginFeaturePackEngine.PACK_AUDIO_DSP, PluginFeaturePackEngine.requiredPackForAddLayerTab("AUDIO"))
+        assertEquals(PluginFeaturePackEngine.PACK_TEMPLATES_ASSETS, PluginFeaturePackEngine.requiredPackForAddLayerTab("TEMPLATES"))
+        assertEquals(PluginFeaturePackEngine.PACK_TITLES_SUBTITLES, PluginFeaturePackEngine.requiredPackForAddSideTool("TEXT"))
+        assertEquals(PluginFeaturePackEngine.PACK_AUDIO_DSP, PluginFeaturePackEngine.requiredPackForDockOption("AUDIO_EQ"))
+        assertEquals(PluginFeaturePackEngine.PACK_VFX_COMPOSITING, PluginFeaturePackEngine.requiredPackForDockOption("EFFECTS"))
+        assertEquals(PluginFeaturePackEngine.PACK_COLOR_SCIENCE, PluginFeaturePackEngine.requiredPackForDockOption("FILTERS"))
+        assertEquals(PluginFeaturePackEngine.PACK_3D_SPATIAL, PluginFeaturePackEngine.requiredPackForDockOption("DEPTH_CLOUD"))
+        assertEquals(PluginFeaturePackEngine.PACK_TITLES_SUBTITLES, PluginFeaturePackEngine.requiredPackForDockOption("CAPTIONS"))
     }
 }

@@ -130,6 +130,8 @@ import com.kidgamer0022.VEXORA1.pro.ui.components.StudioSettingsContent
 import com.kidgamer0022.VEXORA1.pro.ui.components.ThemePickerDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.VideoLibrarySheet
 import com.kidgamer0022.VEXORA1.pro.engine.DiagnosticBundleEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackStore
 import com.kidgamer0022.VEXORA1.pro.engine.PluginPackActionId
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchEngine
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchStore
@@ -196,7 +198,24 @@ fun LandingScreen(
     var showPluginBranchesDialog by remember { mutableStateOf(false) }
     var showPluginMacrosDialog by remember { mutableStateOf(false) }
 
-    val isStudio3DLandscape = selectedTab == LandingTab.STUDIO_3D
+    val enabledPackIds by PluginFeaturePackStore.enabledPackIds.collectAsStateWithLifecycle()
+    val is3DEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_3D_SPATIAL)
+    val isDeliveryEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_DELIVERY_RENDER)
+    val isTemplatesEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_TEMPLATES_ASSETS)
+
+    androidx.compose.runtime.LaunchedEffect(is3DEnabled, selectedTab) {
+        if (!is3DEnabled && selectedTab == LandingTab.STUDIO_3D) {
+            selectedTab = LandingTab.PROJECTS
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(isDeliveryEnabled) {
+        if (!isDeliveryEnabled) projectIdToExport = null
+    }
+    androidx.compose.runtime.LaunchedEffect(isTemplatesEnabled) {
+        if (!isTemplatesEnabled) showVideoLibraryDialog = false
+    }
+
+    val isStudio3DLandscape = selectedTab == LandingTab.STUDIO_3D && is3DEnabled
 
     DisposableEffect(isStudio3DLandscape, context) {
         val activity = context.findLandingActivity()
@@ -247,13 +266,15 @@ fun LandingScreen(
                             .windowInsetsPadding(WindowInsets.navigationBars)
                             .testTag("landing_bottom_navigation")
                     ) {
-                        val compactTabs = listOf(
-                            Triple(LandingTab.PROJECTS, Icons.Default.Movie, strings.navProjects to "landing_tab_projects"),
-                            Triple(LandingTab.PLUGINS, Icons.Default.Extension, "Plugins" to "landing_tab_plugins"),
-                            Triple(LandingTab.STUDIO_3D, Icons.Default.ViewInAr, strings.navStudio3D to "landing_tab_3d_studio"),
-                            Triple(LandingTab.PROFILE_SETTINGS, Icons.Default.Person, strings.navProfile to "landing_tab_profile_settings"),
-                            Triple(LandingTab.SETTINGS, Icons.Default.Settings, strings.navSettings to "landing_tab_settings")
-                        )
+                        val compactTabs = buildList {
+                            add(Triple(LandingTab.PROJECTS, Icons.Default.Movie, strings.navProjects to "landing_tab_projects"))
+                            add(Triple(LandingTab.PLUGINS, Icons.Default.Extension, "Plugins" to "landing_tab_plugins"))
+                            if (is3DEnabled) {
+                                add(Triple(LandingTab.STUDIO_3D, Icons.Default.ViewInAr, strings.navStudio3D to "landing_tab_3d_studio"))
+                            }
+                            add(Triple(LandingTab.PROFILE_SETTINGS, Icons.Default.Person, strings.navProfile to "landing_tab_profile_settings"))
+                            add(Triple(LandingTab.SETTINGS, Icons.Default.Settings, strings.navSettings to "landing_tab_settings"))
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -357,27 +378,29 @@ fun LandingScreen(
                             colors = navColors,
                             modifier = Modifier.testTag("landing_tab_plugins")
                         )
-                        NavigationBarItem(
-                            selected = selectedTab == LandingTab.STUDIO_3D,
-                            onClick = { selectedTab = LandingTab.STUDIO_3D },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Default.ViewInAr,
-                                    contentDescription = strings.navStudio3D
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = strings.navStudio3D,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors,
-                            modifier = Modifier.testTag("landing_tab_3d_studio")
-                        )
+                        if (is3DEnabled) {
+                            NavigationBarItem(
+                                selected = selectedTab == LandingTab.STUDIO_3D,
+                                onClick = { selectedTab = LandingTab.STUDIO_3D },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ViewInAr,
+                                        contentDescription = strings.navStudio3D
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = strings.navStudio3D,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = navColors,
+                                modifier = Modifier.testTag("landing_tab_3d_studio")
+                            )
+                        }
                         NavigationBarItem(
                             selected = selectedTab == LandingTab.PROFILE_SETTINGS,
                             onClick = { selectedTab = LandingTab.PROFILE_SETTINGS },
@@ -589,13 +612,16 @@ fun LandingScreen(
                             viewModel.duplicateProject(project.id)
                         },
                         onExportRequested = {
-                            viewModel.selectProject(project.id)
-                            projectIdToExport = project.id
-                        },
-                            onDeleteRequested = {
-                                projectToDelete = project
+                            if (isDeliveryEnabled) {
+                                viewModel.selectProject(project.id)
+                                projectIdToExport = project.id
                             }
-                        )
+                        },
+                        isExportEnabled = isDeliveryEnabled,
+                        onDeleteRequested = {
+                            projectToDelete = project
+                        }
+                    )
                     }
                 }
                     }
@@ -1100,7 +1126,8 @@ fun VideoProjectCard(
     onDuplicateRequested: () -> Unit,
     onExportRequested: () -> Unit,
     onDeleteRequested: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isExportEnabled: Boolean = true
 ) {
     val palette = studioPalette()
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1296,18 +1323,20 @@ fun VideoProjectCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(
-                        onClick = onExportRequested,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("card_export_button_${project.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = "Export ${project.title}",
-                            tint = palette.accentPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (isExportEnabled) {
+                        IconButton(
+                            onClick = onExportRequested,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("card_export_button_${project.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = "Export ${project.title}",
+                                tint = palette.accentPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     Box {
@@ -1343,17 +1372,19 @@ fun VideoProjectCard(
                                 }
                             )
 
-                            DropdownMenuItem(
-                                text = { Text("Export Video", color = palette.accentPrimary, fontWeight = FontWeight.SemiBold) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Download, contentDescription = null, tint = palette.accentPrimary)
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onExportRequested()
-                                },
-                                modifier = Modifier.testTag("option_export_${project.id}")
-                            )
+                            if (isExportEnabled) {
+                                DropdownMenuItem(
+                                    text = { Text("Export Video", color = palette.accentPrimary, fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Download, contentDescription = null, tint = palette.accentPrimary)
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onExportRequested()
+                                    },
+                                    modifier = Modifier.testTag("option_export_${project.id}")
+                                )
+                            }
 
                             DropdownMenuItem(
                                 text = { Text("Rename", color = palette.textPrimary) },

@@ -97,6 +97,8 @@ import com.kidgamer0022.VEXORA1.pro.ui.components.AddSidePanelTool
 import com.kidgamer0022.VEXORA1.pro.ui.components.AdjustmentLayerEditDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.AiColorizeDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.AiCreatorSuiteDialog
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackStore
 import com.kidgamer0022.VEXORA1.pro.ui.components.AiSuiteTab
 import com.kidgamer0022.VEXORA1.pro.ui.components.CameraTrackerPanel
 import com.kidgamer0022.VEXORA1.pro.ui.components.ClipAnimationsDialog
@@ -245,8 +247,12 @@ fun EditorScreen(
     val studioSettings by StudioSettingsManager.settings.collectAsStateWithLifecycle()
     val isSimpleUi = studioSettings.editorUiMode == EditorUiMode.SIMPLE
     val isProfessionalUi = studioSettings.editorUiMode == EditorUiMode.PROFESSIONAL
-    val visibleToolTabs = remember(isSimpleUi) {
-        if (isSimpleUi) {
+    val enabledPackIds by PluginFeaturePackStore.enabledPackIds.collectAsStateWithLifecycle()
+    val isDeliveryEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_DELIVERY_RENDER)
+    val isTemplatesEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_TEMPLATES_ASSETS)
+
+    val visibleToolTabs = remember(isSimpleUi, enabledPackIds) {
+        val base = if (isSimpleUi) {
             listOf(
                 EditorToolTab.TIMELINE,
                 EditorToolTab.TRANSFORM,
@@ -257,10 +263,24 @@ fun EditorScreen(
         } else {
             EditorToolTab.entries.toList()
         }
+        base.filter { tab ->
+            val requiredPack = PluginFeaturePackEngine.requiredPackForToolTab(tab.name)
+            requiredPack == null || PluginFeaturePackEngine.isPackEnabled(enabledPackIds, requiredPack)
+        }
     }
-    LaunchedEffect(isSimpleUi, activeToolTab) {
-        if (isSimpleUi && activeToolTab !in visibleToolTabs) {
+    LaunchedEffect(visibleToolTabs, activeToolTab) {
+        if (activeToolTab !in visibleToolTabs) {
             viewModel.setToolTab(EditorToolTab.TIMELINE)
+        }
+    }
+    LaunchedEffect(isDeliveryEnabled, showExportDialog) {
+        if (!isDeliveryEnabled && showExportDialog) {
+            viewModel.setShowExport(false)
+        }
+    }
+    LaunchedEffect(isTemplatesEnabled, showVideoLibrarySheet) {
+        if (!isTemplatesEnabled && showVideoLibrarySheet) {
+            showVideoLibrarySheet = false
         }
     }
     val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
@@ -384,7 +404,12 @@ fun EditorScreen(
                         isAiProcessing = isAiProcessing,
                         isSimpleMode = isSimpleUi,
                         includeAddButton = !isProfessionalUi,
+                        enabledPackIds = enabledPackIds,
                         onOptionClick = { option ->
+                            val reqPack = PluginFeaturePackEngine.requiredPackForDockOption(option.name)
+                            if (reqPack != null && !PluginFeaturePackEngine.isPackEnabled(enabledPackIds, reqPack)) {
+                                return@EditorBottomBar
+                            }
                             when (option) {
                                 EditorDockOption.ADD -> viewModel.openAddLayerOnTab(AddLayerTab.MEDIA)
                                 EditorDockOption.CLIP_EDIT -> selectedClip?.let { openLayerEditDialog(it.id) }
@@ -479,10 +504,12 @@ fun EditorScreen(
                     onUndo = { viewModel.undo() },
                     onRedo = { viewModel.redo() },
                     onOpenThemes = { showThemePicker = true },
-                    onOpenMediaLibrary = { showVideoLibrarySheet = true },
+                    onOpenMediaLibrary = { if (isTemplatesEnabled) showVideoLibrarySheet = true },
                     onOpenSettings = { showSettingsDialog = true },
                     onOpenVideoSettings = { showVideoSettingsDialog = true },
-                    onExportClick = { viewModel.setShowExport(true) }
+                    onExportClick = { if (isDeliveryEnabled) viewModel.setShowExport(true) },
+                    showMediaLibrary = isTemplatesEnabled,
+                    showExport = isDeliveryEnabled
                 )
             } else {
             Surface(
@@ -639,24 +666,26 @@ fun EditorScreen(
                                     }
                                 }
 
-                                Surface(
-                                    color = palette.surfaceVariant,
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
-                                    modifier = Modifier
-                                        .clickable { showVideoLibrarySheet = true }
-                                        .testTag("editor_video_library_button")
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center
+                                if (isTemplatesEnabled) {
+                                    Surface(
+                                        color = palette.surfaceVariant,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                                        modifier = Modifier
+                                            .clickable { showVideoLibrarySheet = true }
+                                            .testTag("editor_video_library_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.VideoLibrary,
-                                            contentDescription = "Video Library",
-                                            tint = palette.accentPrimary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.VideoLibrary,
+                                                contentDescription = "Video Library",
+                                                tint = palette.accentPrimary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -751,21 +780,23 @@ fun EditorScreen(
                                 }
                             }
 
-                            Button(
-                                onClick = { viewModel.setShowExport(true) },
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .testTag("open_export_dialog_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accentPrimary,
-                                    contentColor = palette.onAccentPrimary
-                                ),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = "Export Video", modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Export", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            if (isDeliveryEnabled) {
+                                Button(
+                                    onClick = { viewModel.setShowExport(true) },
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("open_export_dialog_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.accentPrimary,
+                                        contentColor = palette.onAccentPrimary
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = "Export Video", modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Export", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
@@ -1437,7 +1468,7 @@ fun EditorScreen(
         }
 
         // Dialogs & Sheets
-        if (showExportDialog) {
+        if (showExportDialog && isDeliveryEnabled) {
             ExportRenderDialog(
                 project = project,
                 allProjects = allProjects,

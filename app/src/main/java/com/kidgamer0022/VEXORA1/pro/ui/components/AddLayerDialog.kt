@@ -137,6 +137,8 @@ import com.kidgamer0022.VEXORA1.pro.data.DeviceMediaScanner
 import com.kidgamer0022.VEXORA1.pro.data.remote.GiphyMediaItem
 import com.kidgamer0022.VEXORA1.pro.data.remote.NewgroundsTrack
 import com.kidgamer0022.VEXORA1.pro.engine.AudioSynthesizerEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackStore
 import com.kidgamer0022.VEXORA1.pro.model.AnimatableProperty
 import com.kidgamer0022.VEXORA1.pro.model.CameraConfig
 import com.kidgamer0022.VEXORA1.pro.model.CameraMotionPreset
@@ -244,8 +246,27 @@ fun AddLayerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val enabledPackIds by PluginFeaturePackStore.enabledPackIds.collectAsStateWithLifecycle()
+    val visibleAddTabs = remember(enabledPackIds) {
+        AddLayerTab.values().filter { tab ->
+            val req = PluginFeaturePackEngine.requiredPackForAddLayerTab(tab.name)
+            req == null || PluginFeaturePackEngine.isPackEnabled(enabledPackIds, req)
+        }
+    }
+    val isTextToolEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_TITLES_SUBTITLES)
+
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var inlineTool by remember(initialSideTool) { mutableStateOf(initialSideTool) }
+    LaunchedEffect(visibleAddTabs, activeTab) {
+        if (activeTab !in visibleAddTabs && visibleAddTabs.isNotEmpty()) {
+            activeTab = visibleAddTabs.first()
+        }
+    }
+    LaunchedEffect(isTextToolEnabled, inlineTool) {
+        if (!isTextToolEnabled && inlineTool == AddSidePanelTool.TEXT) {
+            inlineTool = AddSidePanelTool.NONE
+        }
+    }
     var editingLightConfig by remember { mutableStateOf<LightConfig?>(null) }
     var mediaFilter by remember { mutableStateOf(MediaFilterMode.ALL) }
     var isImportingMedia by remember { mutableStateOf(false) }
@@ -536,7 +557,7 @@ fun AddLayerDialog(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AddLayerTab.values().forEach { tab ->
+                            visibleAddTabs.forEach { tab ->
                                 val isSel = inlineTool == AddSidePanelTool.NONE && activeTab == tab
                                 val tint = if (isSel) palette.accentPrimary else palette.textMuted
                                 Column(
@@ -1030,16 +1051,18 @@ fun AddLayerDialog(
                             }
                         )
                         HorizontalDivider(color = palette.divider, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
-                        RightRailActionButton(
-                            tag = "right_rail_text",
-                            icon = Icons.Default.Title,
-                            label = "Text",
-                            isActive = inlineTool == AddSidePanelTool.TEXT,
-                            onClick = {
-                                editingLightConfig = null
-                                inlineTool = if (inlineTool == AddSidePanelTool.TEXT) AddSidePanelTool.NONE else AddSidePanelTool.TEXT
-                            }
-                        )
+                        if (isTextToolEnabled) {
+                            RightRailActionButton(
+                                tag = "right_rail_text",
+                                icon = Icons.Default.Title,
+                                label = "Text",
+                                isActive = inlineTool == AddSidePanelTool.TEXT,
+                                onClick = {
+                                    editingLightConfig = null
+                                    inlineTool = if (inlineTool == AddSidePanelTool.TEXT) AddSidePanelTool.NONE else AddSidePanelTool.TEXT
+                                }
+                            )
+                        }
                         RightRailActionButton(
                             tag = "right_rail_draw",
                             icon = Icons.Default.Draw,

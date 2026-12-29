@@ -49,11 +49,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kidgamer0022.VEXORA1.pro.BuildConfig
 import com.kidgamer0022.VEXORA1.pro.data.StudioSettingsManager
 import com.kidgamer0022.VEXORA1.pro.engine.CommandPaletteEngine
 import com.kidgamer0022.VEXORA1.pro.engine.CommandSuggestionContext
 import com.kidgamer0022.VEXORA1.pro.engine.DiagnosticBundleEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackStore
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectIntegrityEngine
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchEngine
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchStore
@@ -92,6 +95,12 @@ fun SettingsDialog(
     var showBranchesDialog by remember { mutableStateOf(false) }
     var showStoryboardDialog by remember { mutableStateOf(false) }
     var showDeliverySubtitlesDialog by remember { mutableStateOf(false) }
+    val enabledPackIds by PluginFeaturePackStore.enabledPackIds.collectAsStateWithLifecycle()
+    val isVfxEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_VFX_COMPOSITING)
+    val isTitlesEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_TITLES_SUBTITLES)
+    val isTemplatesEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_TEMPLATES_ASSETS)
+    val isDeliveryEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_DELIVERY_RENDER)
+    val isAutomationEnabled = PluginFeaturePackEngine.isPackEnabled(enabledPackIds, PluginFeaturePackEngine.PACK_AUTOMATION_DIAGNOSTICS)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -224,6 +233,7 @@ fun SettingsDialog(
                         }
                         OutlinedButton(
                             onClick = { showCommandPalette = true },
+                            enabled = isAutomationEnabled,
                             border = BorderStroke(1.dp, palette.border),
                             shape = uiConfig.buttonShape,
                             modifier = Modifier
@@ -239,7 +249,7 @@ fun SettingsDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Commands & Shortcuts",
+                                text = if (isAutomationEnabled) "Commands & Shortcuts" else "Commands (Automation Off)",
                                 color = palette.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -333,7 +343,7 @@ fun SettingsDialog(
                     onOpenVideoSettings()
                 }
             }
-            if (onOpenVideoLibrary != null) {
+            if (onOpenVideoLibrary != null && isTemplatesEnabled) {
                 put(CommandPaletteEngine.ACTION_VIDEO_LIBRARY) {
                     onDismiss()
                     onOpenVideoLibrary()
@@ -356,20 +366,26 @@ fun SettingsDialog(
                 put(CommandPaletteEngine.ACTION_RESET_ALL_TRANSFORMS) { viewModel.batchResetClipTransforms() }
             }
             if (currentProject != null) {
-                put(CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS) {
-                    val report = DiagnosticBundleEngine.buildBundle(
-                        project = currentProject,
-                        environment = buildDiagnosticEnvironment(context, ramMb)
-                    ).formatReadableReport()
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("VEXORA Diagnostics", report))
-                    Toast.makeText(context, "Diagnostics report copied", Toast.LENGTH_SHORT).show()
+                if (isAutomationEnabled) {
+                    put(CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS) {
+                        val report = DiagnosticBundleEngine.buildBundle(
+                            project = currentProject,
+                            environment = buildDiagnosticEnvironment(context, ramMb)
+                        ).formatReadableReport()
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("VEXORA Diagnostics", report))
+                        Toast.makeText(context, "Diagnostics report copied", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                put(CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX) {
-                    showLayerMatrixDialog = true
+                if (isVfxEnabled) {
+                    put(CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX) {
+                        showLayerMatrixDialog = true
+                    }
                 }
-                put(CommandPaletteEngine.ACTION_OPEN_MARKERS) {
-                    showMarkersDialog = true
+                if (isTitlesEnabled) {
+                    put(CommandPaletteEngine.ACTION_OPEN_MARKERS) {
+                        showMarkersDialog = true
+                    }
                 }
                 put(CommandPaletteEngine.ACTION_OPEN_BRANCHES_PROFILES) {
                     showBranchesDialog = true
@@ -377,8 +393,10 @@ fun SettingsDialog(
                 put(CommandPaletteEngine.ACTION_OPEN_STORYBOARD_BINS) {
                     showStoryboardDialog = true
                 }
-                put(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES) {
-                    showDeliverySubtitlesDialog = true
+                if (isDeliveryEnabled) {
+                    put(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES) {
+                        showDeliverySubtitlesDialog = true
+                    }
                 }
                 put(CommandPaletteEngine.ACTION_SAVE_CHECKPOINT) {
                     val cp = ProjectProfileAndBranchEngine.buildRecoveryCheckpoint(
@@ -406,7 +424,7 @@ fun SettingsDialog(
         )
     }
 
-    if (showMacroDialog) {
+    if (showMacroDialog && isAutomationEnabled) {
         WorkflowMacroDialog(
             project = viewModel?.currentProject?.value,
             viewModel = viewModel,
@@ -415,14 +433,14 @@ fun SettingsDialog(
     }
 
     val activeProject = viewModel?.currentProject?.value
-    if (showLayerMatrixDialog && activeProject != null) {
+    if (showLayerMatrixDialog && activeProject != null && isVfxEnabled) {
         LayerMatrixDialog(
             project = activeProject,
             viewModel = viewModel,
             onDismiss = { showLayerMatrixDialog = false }
         )
     }
-    if (showMarkersDialog && activeProject != null) {
+    if (showMarkersDialog && activeProject != null && isTitlesEnabled) {
         ReviewMarkersDialog(
             project = activeProject,
             viewModel = viewModel,
@@ -443,7 +461,7 @@ fun SettingsDialog(
             onDismiss = { showStoryboardDialog = false }
         )
     }
-    if (showDeliverySubtitlesDialog && activeProject != null) {
+    if (showDeliverySubtitlesDialog && activeProject != null && isDeliveryEnabled) {
         DeliveryQaAndSubtitlesDialog(
             project = activeProject,
             viewModel = viewModel,

@@ -32,9 +32,9 @@ import org.robolectric.annotation.Config
 class VexoraV18AutomationAndDiagnosticsTest {
 
     @Test
-    fun appVersionMatchesV181Release() {
-        assertEquals("1.81", BuildConfig.VERSION_NAME)
-        assertEquals(7, BuildConfig.VERSION_CODE)
+    fun appVersionMatchesV182Release() {
+        assertEquals("1.82", BuildConfig.VERSION_NAME)
+        assertEquals(8, BuildConfig.VERSION_CODE)
     }
 
     @Test

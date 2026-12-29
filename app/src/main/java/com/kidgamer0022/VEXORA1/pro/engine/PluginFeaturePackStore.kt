@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 object PluginFeaturePackStore {
     private const val PREFS_NAME = "vexora_plugin_packs_prefs"
     private const val KEY_ENABLED_PACKS = "enabled_pack_ids"
-    private const val KEY_INITIALIZED = "packs_initialized_v181"
+    private const val KEY_INITIALIZED = "packs_initialized_v181_core_default"
 
     private val _enabledPackIds = MutableStateFlow(PluginFeaturePackEngine.defaultEnabledIds)
     val enabledPackIds: StateFlow<Set<String>> = _enabledPackIds.asStateFlow()
@@ -53,4 +53,6 @@ object PluginFeaturePackStore {
     fun enableAll(context: Context): Set<String> = save(context, PluginFeaturePackEngine.enableAll())
 
     fun coreOnly(context: Context): Set<String> = save(context, PluginFeaturePackEngine.coreOnly())
+
+    fun isEnabled(packId: String): Boolean = PluginFeaturePackEngine.isPackEnabled(_enabledPackIds.value, packId)
 }

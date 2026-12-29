@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kidgamer0022.VEXORA1.pro.R
+import com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackEngine
 import com.kidgamer0022.VEXORA1.pro.model.ClipType
 import com.kidgamer0022.VEXORA1.pro.model.VideoEffect
 import com.kidgamer0022.VEXORA1.pro.ui.theme.studioPalette
@@ -326,10 +327,11 @@ fun EditorBottomBar(
     isAiProcessing: Boolean,
     isSimpleMode: Boolean = false,
     includeAddButton: Boolean = true,
+    enabledPackIds: Set<String>? = null,
     onOptionClick: (EditorDockOption) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val options = EditorDockOption.forSelectionState(
+    val rawOptions = EditorDockOption.forSelectionState(
         hasSelectedClip = hasSelectedClip,
         isSimpleMode = isSimpleMode,
         selectedClipType = selectedClipType,
@@ -337,6 +339,14 @@ fun EditorBottomBar(
         hasEffects = activeClipEffects.isNotEmpty(),
         includeAddButton = includeAddButton
     )
+    val options = if (enabledPackIds == null) {
+        rawOptions
+    } else {
+        rawOptions.filter { opt ->
+            val req = PluginFeaturePackEngine.requiredPackForDockOption(opt.name)
+            req == null || PluginFeaturePackEngine.isPackEnabled(enabledPackIds, req)
+        }
+    }
     val palette = studioPalette()
     val dockBackground = palette.dockBg
     val dockIconSlate = palette.dockForeground.copy(alpha = 0.78f)

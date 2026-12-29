@@ -266,7 +266,8 @@ object CommandPaletteEngine {
         category: CommandCategory = CommandCategory.ALL,
         recentIds: List<String> = emptyList(),
         availableActionIds: Set<String>? = null,
-        customAliases: Map<String, List<String>> = emptyMap()
+        customAliases: Map<String, List<String>> = emptyMap(),
+        enabledPackIds: Set<String>? = null
     ): List<CommandAction> {
         val trimmed = query.trim().lowercase(Locale.US)
         val recentRank = recentIds.withIndex().associate { (index, id) -> id to (recentIds.size - index) }
@@ -276,7 +277,10 @@ object CommandPaletteEngine {
             val availabilityMatch = !action.isExecutableAction ||
                 availableActionIds == null ||
                 action.id in availableActionIds
-            categoryMatch && availabilityMatch
+            val pluginAllowed = !action.isExecutableAction ||
+                enabledPackIds == null ||
+                PluginFeaturePackEngine.isCommandAllowed(action.id, enabledPackIds)
+            categoryMatch && availabilityMatch && pluginAllowed
         }
 
         if (trimmed.isEmpty()) {
@@ -308,7 +312,8 @@ object CommandPaletteEngine {
     fun suggestContextualCommands(
         context: CommandSuggestionContext,
         availableActionIds: Set<String>? = null,
-        limit: Int = 3
+        limit: Int = 3,
+        enabledPackIds: Set<String>? = null
     ): List<SuggestedCommand> {
         val byId = catalog.associateBy { it.id }
         val suggestions = mutableListOf<SuggestedCommand>()
@@ -316,6 +321,7 @@ object CommandPaletteEngine {
         fun addIfAvailable(actionId: String, reason: String) {
             if (suggestions.size >= limit) return
             if (availableActionIds != null && actionId !in availableActionIds) return
+            if (enabledPackIds != null && !PluginFeaturePackEngine.isCommandAllowed(actionId, enabledPackIds)) return
             val action = byId[actionId] ?: return
             if (suggestions.any { it.action.id == actionId }) return
             suggestions.add(SuggestedCommand(action = action, reason = reason))

@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         ThemeManager.initialize(this)
         StudioSettingsManager.initialize(this)
+        com.kidgamer0022.VEXORA1.pro.engine.PluginFeaturePackStore.load(this)
         Studio3DObjectStore.initialize(this)
         EffectCatalog.preloadAsync()
         enableEdgeToEdge()

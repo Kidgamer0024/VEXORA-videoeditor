@@ -148,7 +148,9 @@ fun ProfessionalTopWorkstationBar(
     onOpenSettings: () -> Unit,
     onOpenVideoSettings: (() -> Unit)? = null,
     onExportClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showMediaLibrary: Boolean = true,
+    showExport: Boolean = true
 ) {
     val context = LocalContext.current
     val palette = studioPalette()
@@ -389,13 +391,15 @@ fun ProfessionalTopWorkstationBar(
                     onClick = onOpenThemes,
                     tag = "editor_theme_button"
                 )
-                ProTopIconButton(
-                    icon = Icons.Default.VideoLibrary,
-                    contentDescription = "Media Library",
-                    tint = palette.accentPrimary,
-                    onClick = onOpenMediaLibrary,
-                    tag = "editor_video_library_button"
-                )
+                if (showMediaLibrary) {
+                    ProTopIconButton(
+                        icon = Icons.Default.VideoLibrary,
+                        contentDescription = "Media Library",
+                        tint = palette.accentPrimary,
+                        onClick = onOpenMediaLibrary,
+                        tag = "editor_video_library_button"
+                    )
+                }
                 Surface(
                     color = palette.accentContainer,
                     shape = uiConfig.chipShape,
@@ -425,43 +429,45 @@ fun ProfessionalTopWorkstationBar(
             }
 
             // Right: Themed Export Button
-            Box(
-                modifier = Modifier
-                    .height(uiConfig.scaledDp(34f))
-                    .clip(uiConfig.buttonShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(palette.accentPrimary, palette.accentSecondary)
+            if (showExport) {
+                Box(
+                    modifier = Modifier
+                        .height(uiConfig.scaledDp(34f))
+                        .clip(uiConfig.buttonShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(palette.accentPrimary, palette.accentSecondary)
+                            )
                         )
-                    )
-                    .clickable(onClick = onExportClick)
-                    .padding(horizontal = 11.dp)
-                    .testTag("open_export_dialog_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        .clickable(onClick = onExportClick)
+                        .padding(horizontal = 11.dp)
+                        .testTag("open_export_dialog_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Upload,
-                        contentDescription = "Export Video",
-                        tint = palette.onAccentPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Export",
-                        color = palette.onAccentPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = palette.onAccentPrimary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Upload,
+                            contentDescription = "Export Video",
+                            tint = palette.onAccentPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Export",
+                            color = palette.onAccentPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = palette.onAccentPrimary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }
