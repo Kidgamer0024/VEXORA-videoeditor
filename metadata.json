@@ -1,6 +1,6 @@
 {
   "name": "VEXORA - video editor",
-  "description": "VEXORA - video editor is a mobile multi-track video editing studio featuring Standard and Professional workspaces, keyframe and curve animation, 3D layers, color grading with scopes, creative drawing and animated backgrounds, AI visual effects, and fast local video export.",
+  "description": "VEXORA - video editor is a mobile multi-track video editing studio featuring Standard and Professional workspaces, keyframe and curve animation, 3D layers, color grading with scopes, creative drawing and animated backgrounds, AI visual effects, and fast local video export and more...",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
