@@ -36,6 +36,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
@@ -125,6 +129,20 @@ import com.kidgamer0022.VEXORA1.pro.ui.components.Studio3DMakerTab
 import com.kidgamer0022.VEXORA1.pro.ui.components.StudioSettingsContent
 import com.kidgamer0022.VEXORA1.pro.ui.components.ThemePickerDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.VideoLibrarySheet
+import com.kidgamer0022.VEXORA1.pro.engine.DiagnosticBundleEngine
+import com.kidgamer0022.VEXORA1.pro.engine.PluginPackActionId
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchEngine
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchStore
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectTemplatesCatalog
+import com.kidgamer0022.VEXORA1.pro.ui.components.plugins.PluginsMainMenuTab
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.BranchesProfilesMetadataDialog
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.DeliveryQaAndSubtitlesDialog
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.LayerMatrixDialog
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.ReviewMarkersDialog
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.StoryboardAndSmartBinsDialog
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.WorkflowMacroDialog
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.buildDiagnosticEnvironment
+import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.readDeviceRamMb
 import com.kidgamer0022.VEXORA1.pro.ui.theme.StudioWallpaperBackdrop
 import com.kidgamer0022.VEXORA1.pro.ui.theme.ThemeManager
 import com.kidgamer0022.VEXORA1.pro.ui.theme.studioPalette
@@ -133,6 +151,7 @@ import com.kidgamer0022.VEXORA1.pro.ui.theme.studioUiConfig
 
 private enum class LandingTab {
     PROJECTS,
+    PLUGINS,
     STUDIO_3D,
     PROFILE_SETTINGS,
     SETTINGS
@@ -170,6 +189,12 @@ fun LandingScreen(
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showThemePickerDialog by remember { mutableStateOf(false) }
     var showVideoLibraryDialog by remember { mutableStateOf(false) }
+    var showPluginStoryboardDialog by remember { mutableStateOf(false) }
+    var showPluginDeliveryQaDialog by remember { mutableStateOf(false) }
+    var showPluginLayerMatrixDialog by remember { mutableStateOf(false) }
+    var showPluginMarkersDialog by remember { mutableStateOf(false) }
+    var showPluginBranchesDialog by remember { mutableStateOf(false) }
+    var showPluginMacrosDialog by remember { mutableStateOf(false) }
 
     val isStudio3DLandscape = selectedTab == LandingTab.STUDIO_3D
 
@@ -224,6 +249,7 @@ fun LandingScreen(
                     ) {
                         val compactTabs = listOf(
                             Triple(LandingTab.PROJECTS, Icons.Default.Movie, strings.navProjects to "landing_tab_projects"),
+                            Triple(LandingTab.PLUGINS, Icons.Default.Extension, "Plugins" to "landing_tab_plugins"),
                             Triple(LandingTab.STUDIO_3D, Icons.Default.ViewInAr, strings.navStudio3D to "landing_tab_3d_studio"),
                             Triple(LandingTab.PROFILE_SETTINGS, Icons.Default.Person, strings.navProfile to "landing_tab_profile_settings"),
                             Triple(LandingTab.SETTINGS, Icons.Default.Settings, strings.navSettings to "landing_tab_settings")
@@ -309,6 +335,27 @@ fun LandingScreen(
                             },
                             colors = navColors,
                             modifier = Modifier.testTag("landing_tab_projects")
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == LandingTab.PLUGINS,
+                            onClick = { selectedTab = LandingTab.PLUGINS },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.Extension,
+                                    contentDescription = "Plugins"
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Plugins",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = navColors,
+                            modifier = Modifier.testTag("landing_tab_plugins")
                         )
                         NavigationBarItem(
                             selected = selectedTab == LandingTab.STUDIO_3D,
@@ -552,6 +599,61 @@ fun LandingScreen(
                     }
                 }
                     }
+                }
+                LandingTab.PLUGINS -> {
+                    PluginsMainMenuTab(
+                        contentPadding = innerPadding,
+                        onExecutePackAction = { actionId ->
+                            val templateId = actionId.templateIdOrNull()
+                            if (templateId != null) {
+                                val spec = ProjectTemplatesCatalog.templates.firstOrNull { it.id == templateId }
+                                if (spec != null) {
+                                    viewModel.createFromTemplateSpec(spec)
+                                    onOpenProject(viewModel.currentProject.value.id)
+                                } else {
+                                    showNewProjectDialog = true
+                                }
+                            } else {
+                                when (actionId) {
+                                    PluginPackActionId.OPEN_ACTIVE_PROJECT -> onOpenProject(currentProject.id)
+                                    PluginPackActionId.NEW_PROJECT -> showNewProjectDialog = true
+                                    PluginPackActionId.OPEN_STUDIO_3D -> selectedTab = LandingTab.STUDIO_3D
+                                    PluginPackActionId.OPEN_MEDIA_LIBRARY -> showVideoLibraryDialog = true
+                                    PluginPackActionId.OPEN_SETTINGS -> selectedTab = LandingTab.SETTINGS
+                                    PluginPackActionId.OPEN_STORYBOARD_BINS -> showPluginStoryboardDialog = true
+                                    PluginPackActionId.OPEN_DELIVERY_QA_SRT -> showPluginDeliveryQaDialog = true
+                                    PluginPackActionId.OPEN_LAYER_MATRIX -> showPluginLayerMatrixDialog = true
+                                    PluginPackActionId.OPEN_MARKERS -> showPluginMarkersDialog = true
+                                    PluginPackActionId.OPEN_BRANCHES_PROFILES -> showPluginBranchesDialog = true
+                                    PluginPackActionId.OPEN_MACROS -> showPluginMacrosDialog = true
+                                    PluginPackActionId.OPEN_EXPORT -> projectIdToExport = currentProject.id
+                                    PluginPackActionId.SAVE_CHECKPOINT -> {
+                                        val cp = ProjectProfileAndBranchEngine.buildRecoveryCheckpoint(
+                                            project = currentProject,
+                                            reason = "Main Menu Plugins checkpoint"
+                                        )
+                                        ProjectProfileAndBranchStore.saveCheckpoint(context, cp)
+                                        Toast.makeText(
+                                            context,
+                                            "Saved recovery checkpoint (${cp.crc32Hex})",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    PluginPackActionId.COPY_DIAGNOSTICS -> {
+                                        val ramMb = readDeviceRamMb(context)
+                                        val report = DiagnosticBundleEngine.buildBundle(
+                                            project = currentProject,
+                                            environment = buildDiagnosticEnvironment(context, ramMb)
+                                        ).formatReadableReport()
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("VEXORA Diagnostics", report))
+                                        Toast.makeText(context, "Diagnostics report copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                    else -> onOpenProject(currentProject.id)
+                                }
+                            }
+                        }
+                    )
                 }
                 LandingTab.STUDIO_3D -> {
                     Studio3DMakerTab(
@@ -844,6 +946,50 @@ fun LandingScreen(
             onImportClipToProject = { _, _ ->
                 showVideoLibraryDialog = false
             }
+        )
+    }
+
+    // --- PLUGIN PACK DIALOG HOSTS (MAIN MENU) ---
+    if (showPluginStoryboardDialog) {
+        StoryboardAndSmartBinsDialog(
+            project = currentProject,
+            viewModel = viewModel,
+            onDismiss = { showPluginStoryboardDialog = false }
+        )
+    }
+    if (showPluginDeliveryQaDialog) {
+        DeliveryQaAndSubtitlesDialog(
+            project = currentProject,
+            viewModel = viewModel,
+            onDismiss = { showPluginDeliveryQaDialog = false }
+        )
+    }
+    if (showPluginLayerMatrixDialog) {
+        LayerMatrixDialog(
+            project = currentProject,
+            viewModel = viewModel,
+            onDismiss = { showPluginLayerMatrixDialog = false }
+        )
+    }
+    if (showPluginMarkersDialog) {
+        ReviewMarkersDialog(
+            project = currentProject,
+            viewModel = viewModel,
+            onDismiss = { showPluginMarkersDialog = false }
+        )
+    }
+    if (showPluginBranchesDialog) {
+        BranchesProfilesMetadataDialog(
+            project = currentProject,
+            viewModel = viewModel,
+            onDismiss = { showPluginBranchesDialog = false }
+        )
+    }
+    if (showPluginMacrosDialog) {
+        WorkflowMacroDialog(
+            project = currentProject,
+            viewModel = viewModel,
+            onDismiss = { showPluginMacrosDialog = false }
         )
     }
 }

@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BrokenImage
@@ -910,11 +909,10 @@ fun WorkflowInspectorPanel(
             )
         }
 
-        // 10. Storyboard & Smart Bins + Delivery QA & Subtitles + Capabilities Explorer
+        // 10. Storyboard & Smart Bins + Delivery QA & Subtitles
         var showStoryboardDialog by remember { mutableStateOf(false) }
         var showDeliverySubtitlesDialog by remember { mutableStateOf(false) }
         var deliveryInitialTab by remember { mutableStateOf(0) }
-        var showFeatureExplorerDialog by remember { mutableStateOf(false) }
 
         Surface(
             color = palette.cardBg,
@@ -977,20 +975,6 @@ fun WorkflowInspectorPanel(
                         Text("QA & SRT", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
-                OutlinedButton(
-                    onClick = { showFeatureExplorerDialog = true },
-                    shape = uiConfig.buttonShape,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("workflow_open_feature_explorer_btn")
-                ) {
-                    Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("All Capabilities Directory", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
             }
         }
         if (showStoryboardDialog) {
@@ -1006,43 +990,6 @@ fun WorkflowInspectorPanel(
                 viewModel = viewModel,
                 initialTab = deliveryInitialTab,
                 onDismiss = { showDeliverySubtitlesDialog = false }
-            )
-        }
-        if (showFeatureExplorerDialog) {
-            val ramMb = remember(context) { readDeviceRamMb(context) }
-            val explorerHandlers = buildMap<String, () -> Unit> {
-                put(CommandPaletteEngine.ACTION_OPEN_STORYBOARD_BINS) { showStoryboardDialog = true }
-                put(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES) {
-                    deliveryInitialTab = 0
-                    showDeliverySubtitlesDialog = true
-                }
-                put(CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX) { showLayerMatrixDialog = true }
-                put(CommandPaletteEngine.ACTION_OPEN_MARKERS) { showReviewMarkersDialog = true }
-                put(CommandPaletteEngine.ACTION_OPEN_BRANCHES_PROFILES) { showBranchesDialog = true }
-                put(CommandPaletteEngine.ACTION_OPEN_MACROS) { showMacrosDialog = true }
-                put(CommandPaletteEngine.ACTION_FIT_VIDEO_END) { viewModel.fitProjectDurationToFarthestClip() }
-                put(CommandPaletteEngine.ACTION_CLOSE_TIMELINE_GAPS) { viewModel.closeTrackGaps(null, 0L) }
-                put(CommandPaletteEngine.ACTION_RESET_ALL_TRANSFORMS) { viewModel.batchResetClipTransforms() }
-                put(CommandPaletteEngine.ACTION_TOGGLE_PROXIES) { viewModel.toggleUseProxies() }
-                put(CommandPaletteEngine.ACTION_SAVE_CHECKPOINT) {
-                    val cp = ProjectProfileAndBranchEngine.buildRecoveryCheckpoint(
-                        project = project,
-                        reason = "Capabilities Explorer checkpoint"
-                    )
-                    ProjectProfileAndBranchStore.saveCheckpoint(context, cp)
-                }
-                put(CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS) {
-                    val report = DiagnosticBundleEngine.buildBundle(
-                        project = project,
-                        environment = buildDiagnosticEnvironment(context, ramMb)
-                    ).formatReadableReport()
-                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("VEXORA Diagnostics", report))
-                }
-            }
-            FeatureCatalogExplorerDialog(
-                actionHandlers = explorerHandlers,
-                onDismiss = { showFeatureExplorerDialog = false }
             )
         }
 

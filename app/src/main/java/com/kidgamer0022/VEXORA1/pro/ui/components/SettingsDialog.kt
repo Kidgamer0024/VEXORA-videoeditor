@@ -60,7 +60,6 @@ import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchStore
 import com.kidgamer0022.VEXORA1.pro.ui.EditorViewModel
 import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.BranchesProfilesMetadataDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.DeliveryQaAndSubtitlesDialog
-import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.FeatureCatalogExplorerDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.LayerMatrixDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.ReviewMarkersDialog
 import com.kidgamer0022.VEXORA1.pro.ui.components.workflow.StoryboardAndSmartBinsDialog
@@ -93,7 +92,6 @@ fun SettingsDialog(
     var showBranchesDialog by remember { mutableStateOf(false) }
     var showStoryboardDialog by remember { mutableStateOf(false) }
     var showDeliverySubtitlesDialog by remember { mutableStateOf(false) }
-    var showFeatureExplorerDialog by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -382,9 +380,6 @@ fun SettingsDialog(
                 put(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES) {
                     showDeliverySubtitlesDialog = true
                 }
-                put(CommandPaletteEngine.ACTION_OPEN_FEATURE_EXPLORER) {
-                    showFeatureExplorerDialog = true
-                }
                 put(CommandPaletteEngine.ACTION_SAVE_CHECKPOINT) {
                     val cp = ProjectProfileAndBranchEngine.buildRecoveryCheckpoint(
                         project = currentProject,
@@ -453,58 +448,6 @@ fun SettingsDialog(
             project = activeProject,
             viewModel = viewModel,
             onDismiss = { showDeliverySubtitlesDialog = false }
-        )
-    }
-    if (showFeatureExplorerDialog && activeProject != null) {
-        val ramMbExplorer = remember(context) { readDeviceRamMb(context) }
-        val explorerHandlers = buildMap<String, () -> Unit> {
-            put(CommandPaletteEngine.ACTION_OPEN_STORYBOARD_BINS) { showStoryboardDialog = true }
-            put(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES) { showDeliverySubtitlesDialog = true }
-            put(CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX) { showLayerMatrixDialog = true }
-            put(CommandPaletteEngine.ACTION_OPEN_MARKERS) { showMarkersDialog = true }
-            put(CommandPaletteEngine.ACTION_OPEN_BRANCHES_PROFILES) { showBranchesDialog = true }
-            put(CommandPaletteEngine.ACTION_OPEN_MACROS) { showMacroDialog = true }
-            put(CommandPaletteEngine.ACTION_THEME_PICKER) { onDismiss(); onOpenThemePicker() }
-            if (onOpenVideoSettings != null) {
-                put(CommandPaletteEngine.ACTION_VIDEO_SETTINGS) { onDismiss(); onOpenVideoSettings() }
-            }
-            if (onOpenVideoLibrary != null) {
-                put(CommandPaletteEngine.ACTION_VIDEO_LIBRARY) { onDismiss(); onOpenVideoLibrary() }
-            }
-            if (onOpenAiAssistant != null) {
-                put(CommandPaletteEngine.ACTION_AI_ASSISTANT) { onDismiss(); onOpenAiAssistant() }
-            }
-            if (viewModel != null) {
-                put(CommandPaletteEngine.ACTION_FIT_VIDEO_END) { viewModel.fitProjectDurationToFarthestClip() }
-                put(CommandPaletteEngine.ACTION_CLOSE_TIMELINE_GAPS) { viewModel.closeTrackGaps(null, 0L) }
-                put(CommandPaletteEngine.ACTION_RESET_ALL_TRANSFORMS) { viewModel.batchResetClipTransforms() }
-                put(CommandPaletteEngine.ACTION_TOGGLE_PROXIES) { viewModel.toggleUseProxies() }
-            }
-            put(CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS) {
-                val report = DiagnosticBundleEngine.buildBundle(
-                    project = activeProject,
-                    environment = buildDiagnosticEnvironment(context, ramMbExplorer)
-                ).formatReadableReport()
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("VEXORA Diagnostics", report))
-                Toast.makeText(context, "Diagnostics report copied", Toast.LENGTH_SHORT).show()
-            }
-            put(CommandPaletteEngine.ACTION_SAVE_CHECKPOINT) {
-                val cp = ProjectProfileAndBranchEngine.buildRecoveryCheckpoint(
-                    project = activeProject,
-                    reason = "Capabilities Explorer checkpoint"
-                )
-                ProjectProfileAndBranchStore.saveCheckpoint(context, cp)
-                Toast.makeText(context, "Saved recovery checkpoint (${cp.crc32Hex})", Toast.LENGTH_SHORT).show()
-            }
-            put(CommandPaletteEngine.ACTION_RESET_DEFAULTS) {
-                StudioSettingsManager.resetToDefaults(context)
-                ThemeManager.resetUiConfig(context)
-            }
-        }
-        FeatureCatalogExplorerDialog(
-            actionHandlers = explorerHandlers,
-            onDismiss = { showFeatureExplorerDialog = false }
         )
     }
 }

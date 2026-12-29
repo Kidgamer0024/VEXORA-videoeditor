@@ -146,13 +146,6 @@ object CommandPaletteEngine {
             keywords = listOf("delivery", "qa", "preflight", "subtitle", "srt", "vtt", "package", "bundle")
         ),
         CommandAction(
-            id = ACTION_OPEN_FEATURE_EXPLORER,
-            title = "All VEXORA Capabilities Explorer",
-            description = "Search unified VEXORA engines covering 100k / 40k / 7.2k workflow domains",
-            category = CommandCategory.WORKFLOW,
-            keywords = listOf("catalog", "features", "directory", "all", "tools", "explorer")
-        ),
-        CommandAction(
             id = ACTION_RESET_ALL_TRANSFORMS,
             title = "Reset All Clip Transforms",
             description = "Restore scale, rotation, and position on every clip in the timeline",
