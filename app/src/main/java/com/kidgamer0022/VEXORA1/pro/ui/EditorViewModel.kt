@@ -27,10 +27,15 @@ import com.kidgamer0022.VEXORA1.pro.engine.AiVideoToolsManager
 import com.kidgamer0022.VEXORA1.pro.engine.AudioExtractor
 import com.kidgamer0022.VEXORA1.pro.engine.AudioSynthesizerEngine
 import com.kidgamer0022.VEXORA1.pro.engine.AutoBackgroundRemover
+import com.kidgamer0022.VEXORA1.pro.engine.BatchApplyResult
+import com.kidgamer0022.VEXORA1.pro.engine.BatchOperation
+import com.kidgamer0022.VEXORA1.pro.engine.BatchScope
 import com.kidgamer0022.VEXORA1.pro.engine.CameraTracker
 import com.kidgamer0022.VEXORA1.pro.engine.KeyframeEvaluator
 import com.kidgamer0022.VEXORA1.pro.engine.PlaybackEngine
 import com.kidgamer0022.VEXORA1.pro.engine.SeamlessLoopMode
+import com.kidgamer0022.VEXORA1.pro.engine.SmartBinClipOp
+import com.kidgamer0022.VEXORA1.pro.engine.TimelineMutationOutcome
 import com.kidgamer0022.VEXORA1.pro.model.ClipType
 import com.kidgamer0022.VEXORA1.pro.model.TransitionType
 import com.kidgamer0022.VEXORA1.pro.engine.NativeTextToSpeechEngine
@@ -3013,6 +3018,84 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
+    fun duplicateTrack(trackId: String) {
+        val created = repository.duplicateTrack(trackId)
+        if (created != null) {
+            _undoToastMessage.value = "Duplicated '${created.name}'"
+            syncCurrentProjectToCloud()
+        }
+    }
+
+    fun applyBatchControlOperation(scope: BatchScope, operation: BatchOperation): BatchApplyResult {
+        val result = repository.applyBatchControlOperation(scope, operation)
+        _undoToastMessage.value = result.summary
+        if (result.affectedCount > 0) {
+            syncCurrentProjectToCloud()
+        }
+        return result
+    }
+
+    fun currentPlaybackTimeMs(): Long = playbackEngine.currentTimeMs.value
+
+    fun closeTrackGaps(trackId: String? = null, gapMs: Long = 0L): TimelineMutationOutcome {
+        val outcome = repository.closeTrackGaps(trackId, gapMs)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = outcome.summary
+        if (outcome.affectedCount > 0) syncCurrentProjectToCloud()
+        return outcome
+    }
+
+    fun reorderClipInTrack(clipId: String, deltaPositions: Int): TimelineMutationOutcome {
+        val outcome = repository.reorderClipInTrack(clipId, deltaPositions)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = outcome.summary
+        if (outcome.affectedCount > 0) syncCurrentProjectToCloud()
+        return outcome
+    }
+
+    fun rippleTrimClipDuration(clipId: String, newDurationMs: Long): TimelineMutationOutcome {
+        val outcome = repository.rippleTrimClipDuration(clipId, newDurationMs)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = outcome.summary
+        if (outcome.affectedCount > 0) syncCurrentProjectToCloud()
+        return outcome
+    }
+
+    fun applyBatchClipRetiming(clipIds: Set<String>, targetSpeed: Float): TimelineMutationOutcome {
+        val outcome = repository.applyBatchClipRetiming(clipIds, targetSpeed)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = outcome.summary
+        if (outcome.affectedCount > 0) syncCurrentProjectToCloud()
+        return outcome
+    }
+
+    fun applyBatchClipMutation(clipIds: Set<String>, op: SmartBinClipOp): TimelineMutationOutcome {
+        val outcome = repository.applyBatchClipMutation(clipIds, op)
+        if (_selectedClipId.value != null && currentProject.value.findClip(_selectedClipId.value!!) == null) {
+            _selectedClipId.value = null
+        }
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = outcome.summary
+        if (outcome.affectedCount > 0) syncCurrentProjectToCloud()
+        return outcome
+    }
+
+    fun importSrtSubtitles(srtText: String, shiftMs: Long = 0L): Int {
+        val count = repository.importSrtSubtitles(srtText, shiftMs)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = if (count > 0) "Imported $count subtitle cue(s)" else "No valid SRT cues found"
+        if (count > 0) syncCurrentProjectToCloud()
+        return count
+    }
+
+    fun shiftSubtitleClips(deltaMs: Long): Int {
+        val count = repository.shiftSubtitleClips(deltaMs)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = if (count > 0) "Shifted $count subtitle(s)" else "No unlocked subtitles to shift"
+        if (count > 0) syncCurrentProjectToCloud()
+        return count
+    }
+
     fun setTrackMuteGroup(trackId: String, groupName: String?) {
         val track = currentProject.value.tracks.find { it.id == trackId } ?: return
         if (repository.setTrackMuteGroup(trackId, groupName)) {
@@ -3160,6 +3243,13 @@ class EditorViewModel(
         val updated = currentProject.value
         playbackEngine.setDuration(updated.durationMs)
         _undoToastMessage.value = "Video end fit to farthest clip (${ProjectMappers.formatDuration(updated.durationMs)})"
+        syncCurrentProjectToCloud()
+    }
+
+    fun restoreProjectSnapshot(snapshot: Project, label: String) {
+        repository.updateCurrentProject(snapshot, label)
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _undoToastMessage.value = label
         syncCurrentProjectToCloud()
     }
 

@@ -1,7 +1,9 @@
 package com.kidgamer0022.VEXORA1.pro.ui.components.workflow
 
-import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -15,17 +17,24 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,11 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kidgamer0022.VEXORA1.pro.engine.ClipSortMode
+import com.kidgamer0022.VEXORA1.pro.engine.DiagnosticBundleEngine
 import com.kidgamer0022.VEXORA1.pro.engine.IntegritySeverity
 import com.kidgamer0022.VEXORA1.pro.engine.MemoryPressure
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectIntegrityEngine
@@ -51,8 +62,8 @@ import java.nio.charset.StandardCharsets
 
 /**
  * Modular workflow card surfacing real-time memory/cache budget estimation,
- * project integrity & overlap auditing, smart clip sort summary, and
- * CRC32-verified portable backup export/verification.
+ * project integrity & overlap auditing, smart clip sort summary,
+ * CRC32-verified portable backup export/verification, and one-click environment diagnostics.
  */
 @Composable
 fun WorkflowIntegrityCard(
@@ -63,15 +74,7 @@ fun WorkflowIntegrityCard(
     val palette = studioPalette()
     val uiConfig = studioUiConfig()
 
-    val availableRamMb = remember(context) {
-        runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val info = ActivityManager.MemoryInfo()
-            am?.getMemoryInfo(info)
-            val total = (info.totalMem / (1024L * 1024L)).toInt()
-            if (total > 256) total else 2048
-        }.getOrDefault(2048)
-    }
+    val availableRamMb = remember(context) { readDeviceRamMb(context) }
 
     val memEstimate = remember(project, availableRamMb) {
         ProjectIntegrityEngine.estimateMemoryAndCache(project, availableRamMb)
@@ -91,6 +94,7 @@ fun WorkflowIntegrityCard(
 
     var backupStatus by remember { mutableStateOf<String?>(null) }
     var backupOk by remember { mutableStateOf(true) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -132,6 +136,31 @@ fun WorkflowIntegrityCard(
         }.onFailure { err ->
             backupOk = false
             backupStatus = "Verify failed: ${err.message ?: "read error"}"
+        }
+    }
+
+    val exportDiagnosticsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val bundle = DiagnosticBundleEngine.buildBundle(
+                project = project,
+                environment = buildDiagnosticEnvironment(context, availableRamMb)
+            )
+            val json = bundle.toVerifiedJson()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(StandardCharsets.UTF_8))
+            } ?: error("Could not open destination file")
+            backupOk = DiagnosticBundleEngine.verifyBundleJson(json)
+            backupStatus = if (backupOk) {
+                "Diagnostics bundle exported (CRC32 verified)"
+            } else {
+                "Diagnostics export verification failed"
+            }
+        }.onFailure { err ->
+            backupOk = false
+            backupStatus = "Diagnostics export failed: ${err.message ?: "I/O error"}"
         }
     }
 
@@ -182,7 +211,7 @@ fun WorkflowIntegrityCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Integrity, Cache & Backup",
+                        text = "Integrity, Diagnostics & Backup",
                         color = palette.textPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -302,7 +331,127 @@ fun WorkflowIntegrityCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Verify", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
+
+                OutlinedButton(
+                    onClick = { showDiagnosticsDialog = true },
+                    shape = uiConfig.buttonShape,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("workflow_diagnostics_btn")
+                ) {
+                    Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Report", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
             }
         }
+    }
+
+    if (showDiagnosticsDialog) {
+        val bundle = remember(project, availableRamMb) {
+            DiagnosticBundleEngine.buildBundle(
+                project = project,
+                environment = buildDiagnosticEnvironment(context, availableRamMb)
+            )
+        }
+        val readableReport = remember(bundle) { bundle.formatReadableReport() }
+
+        AlertDialog(
+            onDismissRequest = { showDiagnosticsDialog = false },
+            title = { Text("Environment Diagnostics", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = palette.surfaceVariant,
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = readableReport,
+                            color = palette.textPrimary,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("VEXORA Diagnostics", readableReport))
+                                backupOk = true
+                                backupStatus = "Diagnostics report copied to clipboard"
+                                showDiagnosticsDialog = false
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("diagnostics_copy_report_btn")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Copy", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "VEXORA Diagnostics (${project.title})")
+                                    putExtra(Intent.EXTRA_TEXT, readableReport)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(intent, "Share Diagnostics Report"))
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("diagnostics_share_report_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Share", fontSize = 11.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val safeName = project.title.ifBlank { "vexora" }
+                            .replace(Regex("[^a-zA-Z0-9_-]+"), "_")
+                            .trim('_')
+                            .ifBlank { "vexora" }
+                        exportDiagnosticsLauncher.launch("${safeName}_diagnostics.json")
+                        showDiagnosticsDialog = false
+                    },
+                    modifier = Modifier.testTag("diagnostics_export_json_btn")
+                ) {
+                    Text("Export JSON")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiagnosticsDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }

@@ -22,7 +22,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -36,7 +41,9 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -69,9 +76,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kidgamer0022.VEXORA1.pro.data.local.ProjectJsonCodec
+import com.kidgamer0022.VEXORA1.pro.engine.CommandPaletteEngine
+import com.kidgamer0022.VEXORA1.pro.engine.DiagnosticBundleEngine
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectAssetCategory
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectAssetScanner
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectGraphEngine
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchEngine
+import com.kidgamer0022.VEXORA1.pro.engine.ProjectProfileAndBranchStore
 import com.kidgamer0022.VEXORA1.pro.engine.ProjectTemplatesCatalog
 import com.kidgamer0022.VEXORA1.pro.model.Project
 import com.kidgamer0022.VEXORA1.pro.model.ProjectDiagnostics
@@ -691,7 +702,351 @@ fun WorkflowInspectorPanel(
             }
         }
 
-        // 7. Integrity, Cache Budget & Verified Backup
+        // 7. Workflow Macros & Automation (v1.8)
+        var showMacrosDialog by remember { mutableStateOf(false) }
+        Surface(
+            color = palette.cardBg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(uiConfig.uiStyle.borderWidthDp.dp, palette.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("workflow_card_macros")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = "Workflow macros",
+                        tint = palette.accentPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Workflow Macros",
+                            color = palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Conditional steps, dry-run & history",
+                            color = palette.textMuted,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showMacrosDialog = true },
+                    shape = uiConfig.buttonShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("workflow_open_macros_btn")
+                ) {
+                    Text("Open", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (showMacrosDialog) {
+            WorkflowMacroDialog(
+                project = project,
+                viewModel = viewModel,
+                onDismiss = { showMacrosDialog = false }
+            )
+        }
+
+        // 8. Bulk Layer Controls & Chapters / Review Notes
+        var showLayerMatrixDialog by remember { mutableStateOf(false) }
+        var showReviewMarkersDialog by remember { mutableStateOf(false) }
+        Surface(
+            color = palette.cardBg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(uiConfig.uiStyle.borderWidthDp.dp, palette.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("workflow_card_controls_markers")
+        ) {
+            Column(
+                modifier = Modifier.padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Text(
+                    text = "Layer Controls & Markers",
+                    color = palette.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Bulk Lock/Unlock, Hide/Show, Enable/Disable, Chapters & Notes",
+                    color = palette.textMuted,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showLayerMatrixDialog = true },
+                        shape = uiConfig.buttonShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("workflow_open_layer_matrix_btn")
+                    ) {
+                        Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Layers & FX", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { showReviewMarkersDialog = true },
+                        shape = uiConfig.buttonShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("workflow_open_markers_btn")
+                    ) {
+                        Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Chapters & Notes", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        }
+        if (showLayerMatrixDialog) {
+            LayerMatrixDialog(
+                project = project,
+                viewModel = viewModel,
+                onDismiss = { showLayerMatrixDialog = false }
+            )
+        }
+        if (showReviewMarkersDialog) {
+            ReviewMarkersDialog(
+                project = project,
+                viewModel = viewModel,
+                onDismiss = { showReviewMarkersDialog = false }
+            )
+        }
+
+        // 9. Branches, Profiles, Metadata & Recovery Checkpoints
+        var showBranchesDialog by remember { mutableStateOf(false) }
+        Surface(
+            color = palette.cardBg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(uiConfig.uiStyle.borderWidthDp.dp, palette.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("workflow_card_branches_profiles")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountTree,
+                        contentDescription = "Branches, profiles, and metadata",
+                        tint = palette.accentSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Branches, Profiles & Meta",
+                            color = palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Diff/merge, spec profiles & recovery",
+                            color = palette.textMuted,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showBranchesDialog = true },
+                    shape = uiConfig.buttonShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("workflow_open_branches_btn")
+                ) {
+                    Text("Open", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (showBranchesDialog) {
+            BranchesProfilesMetadataDialog(
+                project = project,
+                viewModel = viewModel,
+                onDismiss = { showBranchesDialog = false }
+            )
+        }
+
+        // 10. Storyboard & Smart Bins + Delivery QA & Subtitles + Capabilities Explorer
+        var showStoryboardDialog by remember { mutableStateOf(false) }
+        var showDeliverySubtitlesDialog by remember { mutableStateOf(false) }
+        var deliveryInitialTab by remember { mutableStateOf(0) }
+        var showFeatureExplorerDialog by remember { mutableStateOf(false) }
+
+        Surface(
+            color = palette.cardBg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(uiConfig.uiStyle.borderWidthDp.dp, palette.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("workflow_card_storyboard_delivery")
+        ) {
+            Column(
+                modifier = Modifier.padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Text(
+                    text = "Storyboard, Subtitles & QA",
+                    color = palette.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Smart Bins filter, Ripple Gaps, SRT/VTT captions, Pre-Export QA & Package",
+                    color = palette.textMuted,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showStoryboardDialog = true },
+                        shape = uiConfig.buttonShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("workflow_open_storyboard_btn")
+                    ) {
+                        Icon(Icons.Default.ViewCarousel, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Storyboard", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            deliveryInitialTab = 0
+                            showDeliverySubtitlesDialog = true
+                        },
+                        shape = uiConfig.buttonShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("workflow_open_delivery_qa_btn")
+                    ) {
+                        Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("QA & SRT", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showFeatureExplorerDialog = true },
+                    shape = uiConfig.buttonShape,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("workflow_open_feature_explorer_btn")
+                ) {
+                    Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("All Capabilities Directory", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+        if (showStoryboardDialog) {
+            StoryboardAndSmartBinsDialog(
+                project = project,
+                viewModel = viewModel,
+                onDismiss = { showStoryboardDialog = false }
+            )
+        }
+        if (showDeliverySubtitlesDialog) {
+            DeliveryQaAndSubtitlesDialog(
+                project = project,
+                viewModel = viewModel,
+                initialTab = deliveryInitialTab,
+                onDismiss = { showDeliverySubtitlesDialog = false }
+            )
+        }
+        if (showFeatureExplorerDialog) {
+            val ramMb = remember(context) { readDeviceRamMb(context) }
+            val explorerHandlers = buildMap<String, () -> Unit> {
+                put(CommandPaletteEngine.ACTION_OPEN_STORYBOARD_BINS) { showStoryboardDialog = true }
+                put(CommandPaletteEngine.ACTION_OPEN_DELIVERY_SUBTITLES) {
+                    deliveryInitialTab = 0
+                    showDeliverySubtitlesDialog = true
+                }
+                put(CommandPaletteEngine.ACTION_OPEN_LAYER_MATRIX) { showLayerMatrixDialog = true }
+                put(CommandPaletteEngine.ACTION_OPEN_MARKERS) { showReviewMarkersDialog = true }
+                put(CommandPaletteEngine.ACTION_OPEN_BRANCHES_PROFILES) { showBranchesDialog = true }
+                put(CommandPaletteEngine.ACTION_OPEN_MACROS) { showMacrosDialog = true }
+                put(CommandPaletteEngine.ACTION_FIT_VIDEO_END) { viewModel.fitProjectDurationToFarthestClip() }
+                put(CommandPaletteEngine.ACTION_CLOSE_TIMELINE_GAPS) { viewModel.closeTrackGaps(null, 0L) }
+                put(CommandPaletteEngine.ACTION_RESET_ALL_TRANSFORMS) { viewModel.batchResetClipTransforms() }
+                put(CommandPaletteEngine.ACTION_TOGGLE_PROXIES) { viewModel.toggleUseProxies() }
+                put(CommandPaletteEngine.ACTION_SAVE_CHECKPOINT) {
+                    val cp = ProjectProfileAndBranchEngine.buildRecoveryCheckpoint(
+                        project = project,
+                        reason = "Capabilities Explorer checkpoint"
+                    )
+                    ProjectProfileAndBranchStore.saveCheckpoint(context, cp)
+                }
+                put(CommandPaletteEngine.ACTION_COPY_DIAGNOSTICS) {
+                    val report = DiagnosticBundleEngine.buildBundle(
+                        project = project,
+                        environment = buildDiagnosticEnvironment(context, ramMb)
+                    ).formatReadableReport()
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("VEXORA Diagnostics", report))
+                }
+            }
+            FeatureCatalogExplorerDialog(
+                actionHandlers = explorerHandlers,
+                onDismiss = { showFeatureExplorerDialog = false }
+            )
+        }
+
+        // 11. Integrity, Diagnostics, Cache Budget & Verified Backup
         WorkflowIntegrityCard(project = project)
     }
 

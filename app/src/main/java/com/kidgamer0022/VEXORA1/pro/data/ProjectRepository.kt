@@ -4,7 +4,15 @@ import com.kidgamer0022.VEXORA1.pro.data.local.ProjectDao
 import com.kidgamer0022.VEXORA1.pro.data.local.ProjectEntity
 import com.kidgamer0022.VEXORA1.pro.data.local.ProjectJsonCodec
 import com.kidgamer0022.VEXORA1.pro.data.local.ProjectMappers
+import com.kidgamer0022.VEXORA1.pro.engine.BatchApplyResult
+import com.kidgamer0022.VEXORA1.pro.engine.BatchControlEngine
+import com.kidgamer0022.VEXORA1.pro.engine.BatchOperation
+import com.kidgamer0022.VEXORA1.pro.engine.BatchScope
+import com.kidgamer0022.VEXORA1.pro.engine.DeliveryQaAndSubtitleEngine
 import com.kidgamer0022.VEXORA1.pro.engine.KeyframeEvaluator
+import com.kidgamer0022.VEXORA1.pro.engine.SmartBinClipOp
+import com.kidgamer0022.VEXORA1.pro.engine.TimelineMutationOutcome
+import com.kidgamer0022.VEXORA1.pro.engine.TimelineStoryboardAndRetimeEngine
 import com.kidgamer0022.VEXORA1.pro.model.AnimatableProperty
 import com.kidgamer0022.VEXORA1.pro.model.AspectRatio
 import com.kidgamer0022.VEXORA1.pro.model.ClipItem
@@ -3008,5 +3016,83 @@ class ProjectRepository(
             clip.copy(baseTransform = nextTransform)
         }
         return resultFlip
+    }
+
+    fun duplicateTrack(trackId: String): Track? {
+        val cur = _currentProject.value
+        val (nextProject, duplicated) = BatchControlEngine.duplicateTrack(cur, trackId)
+        if (duplicated != null) {
+            updateCurrentProject(nextProject, "Duplicate Layer '${duplicated.name}'")
+        }
+        return duplicated
+    }
+
+    fun applyBatchControlOperation(scope: BatchScope, operation: BatchOperation): BatchApplyResult {
+        val cur = _currentProject.value
+        val result = BatchControlEngine.applyBatchOperation(cur, scope, operation)
+        if (result.affectedCount > 0) {
+            updateCurrentProject(result.project, "${operation.label} ${scope.label}")
+        }
+        return result
+    }
+
+    fun closeTrackGaps(trackId: String? = null, gapMs: Long = 0L): TimelineMutationOutcome {
+        val outcome = TimelineStoryboardAndRetimeEngine.closeTrackGaps(_currentProject.value, trackId, gapMs)
+        if (outcome.affectedCount > 0) {
+            updateCurrentProject(outcome.project, "Close Timeline Gaps")
+        }
+        return outcome
+    }
+
+    fun reorderClipInTrack(clipId: String, deltaPositions: Int): TimelineMutationOutcome {
+        val outcome = TimelineStoryboardAndRetimeEngine.reorderClipInTrack(_currentProject.value, clipId, deltaPositions)
+        if (outcome.affectedCount > 0) {
+            updateCurrentProject(outcome.project, "Reorder Storyboard Clip")
+        }
+        return outcome
+    }
+
+    fun rippleTrimClipDuration(clipId: String, newDurationMs: Long): TimelineMutationOutcome {
+        val outcome = TimelineStoryboardAndRetimeEngine.rippleTrimClipDuration(_currentProject.value, clipId, newDurationMs)
+        if (outcome.affectedCount > 0) {
+            updateCurrentProject(outcome.project, "Ripple Trim Clip")
+        }
+        return outcome
+    }
+
+    fun applyBatchClipRetiming(clipIds: Set<String>, targetSpeed: Float): TimelineMutationOutcome {
+        val outcome = TimelineStoryboardAndRetimeEngine.applyBatchRetiming(_currentProject.value, clipIds, targetSpeed)
+        if (outcome.affectedCount > 0) {
+            updateCurrentProject(outcome.project, "Batch Retime (${outcome.affectedCount} clips)")
+        }
+        return outcome
+    }
+
+    fun applyBatchClipMutation(clipIds: Set<String>, op: SmartBinClipOp): TimelineMutationOutcome {
+        val outcome = TimelineStoryboardAndRetimeEngine.applyBatchClipOp(_currentProject.value, clipIds, op)
+        if (outcome.affectedCount > 0) {
+            updateCurrentProject(outcome.project, "Batch ${op.label} (${outcome.affectedCount} clips)")
+        }
+        return outcome
+    }
+
+    fun importSrtSubtitles(srtText: String, shiftMs: Long = 0L): Int {
+        val (nextProject, importedCount) = DeliveryQaAndSubtitleEngine.importSrtIntoProject(
+            project = _currentProject.value,
+            srtText = srtText,
+            shiftMs = shiftMs
+        )
+        if (importedCount > 0) {
+            updateCurrentProject(nextProject, "Import SRT ($importedCount cues)")
+        }
+        return importedCount
+    }
+
+    fun shiftSubtitleClips(deltaMs: Long): Int {
+        val (nextProject, movedCount) = DeliveryQaAndSubtitleEngine.shiftAllSubtitles(_currentProject.value, deltaMs)
+        if (movedCount > 0) {
+            updateCurrentProject(nextProject, "Shift Subtitles (${deltaMs}ms)")
+        }
+        return movedCount
     }
 }
