@@ -981,6 +981,9 @@ fun ProfessionalWorkspace(
                             }
                         },
                         onAddClipRequested = { viewModel.setShowAddLayer(true) },
+                        onAddOverlayAtTrack = { trackId, timeMs ->
+                            viewModel.openAddLayerForTrack(trackId, timeMs)
+                        },
                         onRecordVoiceOverRequested = { viewModel.setShowVoiceOverSheet(true) },
                         isMagneticSnapEnabled = isMagneticSnapEnabled,
                         onToggleMagneticSnap = { viewModel.toggleMagneticSnap() },

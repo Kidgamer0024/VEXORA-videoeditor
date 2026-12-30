@@ -157,7 +157,12 @@ fun EffectLibraryDialog(
         EffectCatalog.preloadAsync()
     }
 
-    val categories = EffectCatalog.categories
+    val categories = remember(isFullCatalogLoaded) {
+        EffectCatalog.categories.filterNot {
+            it.equals("Animated Backgrounds", ignoreCase = true) ||
+                it.equals("Backgrounds", ignoreCase = true)
+        }
+    }
     val resolvedInitialCat = if (categories.contains(initialCategory)) initialCategory else "All"
     var selectedCategory by remember(resolvedInitialCat) { mutableStateOf(resolvedInitialCat) }
     var favoritesOnly by remember { mutableStateOf(false) }
@@ -165,16 +170,26 @@ fun EffectLibraryDialog(
     var searchQuery by remember { mutableStateOf("") }
 
     val totalCount = remember(isFullCatalogLoaded) {
-        EffectCatalog.countForCategory("All")
+        (EffectCatalog.countForCategory("All") -
+            EffectCatalog.countForCategory("Animated Backgrounds") -
+            EffectCatalog.countForCategory("Backgrounds")).coerceAtLeast(0)
     }
     val activeAccent = Color(EffectCatalog.accentHexForCategory(selectedCategory))
 
+    fun excludeAnimatedBgs(list: List<EffectPreset>): List<EffectPreset> =
+        list.filterNot {
+            it.category.equals("Animated Backgrounds", ignoreCase = true) ||
+                it.category.equals("Backgrounds", ignoreCase = true)
+        }
+
     val filteredPresets by produceState(
-        initialValue = EffectCatalog.filterPresets(
-            category = selectedCategory,
-            query = searchQuery,
-            favoritesOnly = favoritesOnly,
-            favoriteIds = favoriteIds
+        initialValue = excludeAnimatedBgs(
+            EffectCatalog.filterPresets(
+                category = selectedCategory,
+                query = searchQuery,
+                favoritesOnly = favoritesOnly,
+                favoriteIds = favoriteIds
+            )
         ),
         selectedCategory,
         favoritesOnly,
@@ -183,11 +198,13 @@ fun EffectLibraryDialog(
         isFullCatalogLoaded
     ) {
         value = withContext(Dispatchers.Default) {
-            EffectCatalog.filterPresets(
-                category = selectedCategory,
-                query = searchQuery,
-                favoritesOnly = favoritesOnly,
-                favoriteIds = favoriteIds
+            excludeAnimatedBgs(
+                EffectCatalog.filterPresets(
+                    category = selectedCategory,
+                    query = searchQuery,
+                    favoritesOnly = favoritesOnly,
+                    favoriteIds = favoriteIds
+                )
             )
         }
     }

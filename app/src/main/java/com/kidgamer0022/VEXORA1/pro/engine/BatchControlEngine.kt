@@ -165,6 +165,7 @@ object BatchControlEngine {
             BatchScope.AUDIO_TRACKS -> type == TrackType.AUDIO
             BatchScope.TEXT_OVERLAY_TRACKS ->
                 type == TrackType.TEXT_STICKER ||
+                    type == TrackType.SHAPE ||
                     type == TrackType.OVERLAY ||
                     type == TrackType.ELEMENT ||
                     type == TrackType.EFFECTS

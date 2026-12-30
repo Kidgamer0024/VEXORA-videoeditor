@@ -387,6 +387,7 @@ fun themedTrackColor(trackType: TrackType, palette: StudioPalette): Color {
             TrackType.OVERLAY -> Color(0xFF3A3A3A)
             TrackType.AUDIO -> Color(0xFF212121)
             TrackType.TEXT_STICKER -> Color(0xFF474747)
+            TrackType.SHAPE -> Color(0xFF423A36)
             TrackType.EFFECTS -> Color(0xFF323232)
             TrackType.ELEMENT -> Color(0xFF353535)
         }
@@ -397,6 +398,7 @@ fun themedTrackColor(trackType: TrackType, palette: StudioPalette): Color {
         TrackType.OVERLAY -> palette.accentSecondary
         TrackType.AUDIO -> palette.success
         TrackType.TEXT_STICKER -> palette.accentTertiary
+        TrackType.SHAPE -> blendColor(palette.accentTertiary, palette.accentSecondary, 0.45f)
         TrackType.EFFECTS -> blendColor(palette.accentSecondary, palette.accentPrimary, 0.45f)
         TrackType.ELEMENT -> blendColor(palette.accentPrimary, palette.success, 0.4f)
     }
@@ -413,6 +415,7 @@ fun themedTrackStrokeColor(trackType: TrackType, palette: StudioPalette): Color 
         TrackType.OVERLAY -> palette.accentSecondary
         TrackType.AUDIO -> palette.success
         TrackType.TEXT_STICKER -> palette.accentTertiary
+        TrackType.SHAPE -> blendColor(palette.accentTertiary, palette.accentSecondary, 0.55f)
         TrackType.EFFECTS -> palette.accentSecondary
         TrackType.ELEMENT -> blendColor(palette.accentPrimary, palette.success, 0.55f)
     }

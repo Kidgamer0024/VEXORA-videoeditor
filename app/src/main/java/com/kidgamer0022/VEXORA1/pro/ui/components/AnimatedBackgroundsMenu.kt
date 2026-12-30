@@ -27,14 +27,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kidgamer0022.VEXORA1.pro.data.EffectCatalog
 import com.kidgamer0022.VEXORA1.pro.engine.EffectRenderer
 import com.kidgamer0022.VEXORA1.pro.model.ClipItem
 import com.kidgamer0022.VEXORA1.pro.model.ClipType
@@ -72,7 +78,11 @@ private data class AnimatedBgPreset(
     val kernel: EffectKernel,
     val baseColorHex: Long,
     val primaryColorHex: Long,
-    val secondaryColorHex: Long
+    val secondaryColorHex: Long,
+    val isSignature: Boolean = true,
+    val defaultSpeed: Float = 1.0f,
+    val defaultIntensity: Float = 0.85f,
+    val defaultDetail: Float = 0.65f
 )
 
 private val ANIMATED_BG_PRESETS = listOf(
@@ -102,6 +112,53 @@ fun AnimatedBackgroundsMenu(
     onCancel: (() -> Unit)? = null
 ) {
     val palette = studioPalette()
+    val isFullCatalogLoaded by EffectCatalog.isFullCatalogLoaded.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        EffectCatalog.preloadAsync()
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var filterMode by remember { mutableStateOf("All") }
+
+    val catalogAnimatedBgPresets = remember(isFullCatalogLoaded) {
+        val fromAnimCat = EffectCatalog.filterPresets(category = "Animated Backgrounds")
+        val fromBgCat = EffectCatalog.filterPresets(category = "Backgrounds")
+        val signatureKernels = ANIMATED_BG_PRESETS.map { it.kernel }.toSet()
+        (fromAnimCat.filterNot { it.id.startsWith("fx_anim_bg_") && it.kernel in signatureKernels } + fromBgCat)
+            .distinctBy { it.id }
+            .map { preset ->
+                AnimatedBgPreset(
+                    id = preset.id,
+                    title = preset.name,
+                    subtitle = preset.description,
+                    kernel = preset.kernel,
+                    baseColorHex = 0xFF0A0E17L,
+                    primaryColorHex = preset.defaultColorHex,
+                    secondaryColorHex = preset.defaultSecondaryColorHex,
+                    isSignature = false,
+                    defaultSpeed = preset.defaultSpeed,
+                    defaultIntensity = preset.defaultIntensity,
+                    defaultDetail = preset.defaultParamA
+                )
+            }
+    }
+    val allAnimatedBgPresets = remember(catalogAnimatedBgPresets) {
+        ANIMATED_BG_PRESETS + catalogAnimatedBgPresets
+    }
+    val displayedPresets = remember(allAnimatedBgPresets, searchQuery, filterMode) {
+        val q = searchQuery.trim()
+        allAnimatedBgPresets.filter { preset ->
+            val modeOk = when (filterMode) {
+                "Signature" -> preset.isSignature
+                "Catalog" -> !preset.isSignature
+                else -> true
+            }
+            val queryOk = q.isEmpty() ||
+                preset.title.contains(q, ignoreCase = true) ||
+                preset.subtitle.contains(q, ignoreCase = true)
+            modeOk && queryOk
+        }
+    }
+
     val existingFx = remember(initialClip?.id) {
         initialClip?.effects?.firstOrNull {
             it.category == "Animated Backgrounds" || it.effectiveKernel in com.kidgamer0022.VEXORA1.pro.model.ANIMATED_BG_KERNELS
@@ -115,9 +172,9 @@ fun AnimatedBackgroundsMenu(
     var baseBgHex by remember(initialClip?.id) { mutableLongStateOf(initialClip?.colorHex ?: initialPreset.baseColorHex) }
     var primaryFxHex by remember(initialClip?.id) { mutableLongStateOf(existingFx?.colorHex ?: initialPreset.primaryColorHex) }
     var secondaryFxHex by remember(initialClip?.id) { mutableLongStateOf(existingFx?.secondaryColorHex ?: initialPreset.secondaryColorHex) }
-    var speed by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.speed ?: 1.0f) }
-    var intensity by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.intensity ?: 0.85f) }
-    var detail by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.paramA ?: 0.65f) }
+    var speed by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.speed ?: initialPreset.defaultSpeed) }
+    var intensity by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.intensity ?: initialPreset.defaultIntensity) }
+    var detail by remember(initialClip?.id) { mutableFloatStateOf(existingFx?.paramA ?: initialPreset.defaultDetail) }
     var durationSec by remember(initialClip?.id) { mutableFloatStateOf(((initialClip?.durationMs ?: 6000L) / 1000f).coerceIn(1f, 3600f)) }
     var previewTimeMs by remember { mutableLongStateOf(0L) }
 
@@ -306,20 +363,79 @@ fun AnimatedBackgroundsMenu(
             }
         }
 
+        // Search & Filter Bar for All Animated Backgrounds
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search ${allAnimatedBgPresets.size} animated backgrounds...", fontSize = 11.sp, color = palette.textMuted) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.textMuted) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    androidx.compose.material3.IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp), tint = palette.textMuted)
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = palette.accentPrimary,
+                unfocusedBorderColor = palette.border,
+                focusedContainerColor = palette.surfaceVariant,
+                unfocusedContainerColor = palette.surfaceVariant,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("animated_bg_search_input")
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val filters = listOf(
+                "All" to allAnimatedBgPresets.size,
+                "Signature" to ANIMATED_BG_PRESETS.size,
+                "Catalog" to catalogAnimatedBgPresets.size
+            )
+            items(filters, key = { it.first }) { (label, count) ->
+                val active = filterMode == label
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (active) palette.accentPrimary else palette.surfaceVariant,
+                    border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { filterMode = label }
+                        .testTag("anim_bg_filter_${label.lowercase(Locale.US)}")
+                ) {
+                    Text(
+                        text = "$label ($count)",
+                        color = if (active) palette.onAccentPrimary else palette.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
         // Pattern Gallery Selector
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(ANIMATED_BG_PRESETS, key = { it.id }) { preset ->
+            items(displayedPresets.take(120), key = { it.id }) { preset ->
                 val sel = preset.id == selectedPreset.id
                 val previewFx = remember(preset) {
                     VideoEffect(
                         type = EffectType.GLOW,
                         kernel = preset.kernel,
-                        intensity = 0.9f,
-                        speed = 1.0f,
-                        paramA = 0.65f,
+                        intensity = preset.defaultIntensity,
+                        speed = preset.defaultSpeed,
+                        paramA = preset.defaultDetail,
                         colorHex = preset.primaryColorHex,
                         secondaryColorHex = preset.secondaryColorHex,
                         supportsSecondaryColor = true
@@ -340,6 +456,9 @@ fun AnimatedBackgroundsMenu(
                                 baseBgHex = preset.baseColorHex
                                 primaryFxHex = preset.primaryColorHex
                                 secondaryFxHex = preset.secondaryColorHex
+                                speed = preset.defaultSpeed
+                                intensity = preset.defaultIntensity
+                                detail = preset.defaultDetail
                             }
                         }
                         .testTag("anim_bg_preset_${preset.id}")
@@ -485,33 +604,35 @@ fun AnimatedBackgroundsMenu(
             color = palette.surface,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Button(
-                onClick = { addCurrentAnimatedBg() },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accentPrimary,
-                    contentColor = palette.onAccentPrimary
-                ),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .height(48.dp)
-                    .testTag("confirm_animated_bg_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(confirmLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            if (onCancel != null) {
-                androidx.compose.material3.TextButton(
-                    onClick = onCancel,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { addCurrentAnimatedBg() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                        .heightIn(min = 40.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .height(48.dp)
+                        .testTag("confirm_animated_bg_button")
                 ) {
-                    Text("Cancel", color = palette.textSecondary, fontSize = 12.sp)
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(confirmLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                if (onCancel != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel", color = palette.textSecondary, fontSize = 12.sp)
+                    }
                 }
             }
         }

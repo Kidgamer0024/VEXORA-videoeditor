@@ -180,10 +180,11 @@ class HardwareRenderPipeline {
             val trackWeight = when (track.type) {
                 com.kidgamer0022.VEXORA1.pro.model.TrackType.MAIN_VIDEO -> 0
                 com.kidgamer0022.VEXORA1.pro.model.TrackType.OVERLAY -> 1
-                com.kidgamer0022.VEXORA1.pro.model.TrackType.TEXT_STICKER -> 2
-                com.kidgamer0022.VEXORA1.pro.model.TrackType.ELEMENT -> 3
-                com.kidgamer0022.VEXORA1.pro.model.TrackType.EFFECTS -> 4
-                com.kidgamer0022.VEXORA1.pro.model.TrackType.AUDIO -> 5
+                com.kidgamer0022.VEXORA1.pro.model.TrackType.SHAPE -> 2
+                com.kidgamer0022.VEXORA1.pro.model.TrackType.TEXT_STICKER -> 3
+                com.kidgamer0022.VEXORA1.pro.model.TrackType.ELEMENT -> 4
+                com.kidgamer0022.VEXORA1.pro.model.TrackType.EFFECTS -> 5
+                com.kidgamer0022.VEXORA1.pro.model.TrackType.AUDIO -> 6
             }
             track.clips.forEachIndexed { clipIdx, clip ->
                 candidateClips.add(

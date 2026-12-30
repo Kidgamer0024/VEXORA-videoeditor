@@ -5,8 +5,8 @@ import java.util.UUID
 enum class ClipType(val label: String) {
     VIDEO_SAMPLE("Video"),
     COLOR_BG("Solid Background"),
-    TEXT("Kinetic Text"),
-    SHAPE("Vector Shape"),
+    TEXT("Text"),
+    SHAPE("Shape"),
     STICKER("Sticker"),
     AUDIO("Audio Track"),
     ADJUSTMENT("Adjustment Layer"),

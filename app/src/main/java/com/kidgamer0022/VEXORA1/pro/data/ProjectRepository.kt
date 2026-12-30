@@ -549,8 +549,8 @@ class ProjectRepository(
 
         val desiredType = when (clip.type) {
             com.kidgamer0022.VEXORA1.pro.model.ClipType.AUDIO -> TrackType.AUDIO
+            com.kidgamer0022.VEXORA1.pro.model.ClipType.SHAPE -> TrackType.SHAPE
             com.kidgamer0022.VEXORA1.pro.model.ClipType.TEXT,
-            com.kidgamer0022.VEXORA1.pro.model.ClipType.SHAPE,
             com.kidgamer0022.VEXORA1.pro.model.ClipType.STICKER,
             com.kidgamer0022.VEXORA1.pro.model.ClipType.MODEL_3D -> TrackType.TEXT_STICKER
             com.kidgamer0022.VEXORA1.pro.model.ClipType.ADJUSTMENT -> TrackType.EFFECTS

@@ -178,6 +178,7 @@ fun EditorScreen(
     val showAddLayerDialog by viewModel.showAddLayerDialog.collectAsState()
     val initialAddLayerTab by viewModel.initialAddLayerTab.collectAsState()
     val initialAddSideTool by viewModel.initialAddSideTool.collectAsState()
+    val pendingAddLayerTargetTimeMs by viewModel.pendingAddLayerTargetTimeMs.collectAsState()
     val isScalePositionLocked by viewModel.isScalePositionLocked.collectAsState()
     val isZPositionLocked by viewModel.isZPositionLocked.collectAsState()
     val isRotatePositionLocked by viewModel.isRotatePositionLocked.collectAsState()
@@ -1034,6 +1035,9 @@ fun EditorScreen(
                                     }
                                 },
                                 onAddClipRequested = { viewModel.setShowAddLayer(true) },
+                                onAddOverlayAtTrack = { trackId, timeMs ->
+                                    viewModel.openAddLayerForTrack(trackId, timeMs)
+                                },
                                 onRecordVoiceOverRequested = { viewModel.setShowVoiceOverSheet(true) },
                                 isMagneticSnapEnabled = isMagneticSnapEnabled,
                                 onToggleMagneticSnap = { viewModel.toggleMagneticSnap() },
@@ -1496,7 +1500,7 @@ fun EditorScreen(
 
         if (showAddLayerDialog) {
             AddLayerDialog(
-                currentTimeMs = viewModel.playbackEngine.currentTimeMs.value,
+                currentTimeMs = pendingAddLayerTargetTimeMs ?: viewModel.playbackEngine.currentTimeMs.value,
                 initialTab = initialAddLayerTab,
                 initialSideTool = initialAddSideTool,
                 onAddClip = { clip ->

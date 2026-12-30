@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -99,11 +100,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -132,6 +136,29 @@ import com.kidgamer0022.VEXORA1.pro.ui.theme.themedTrackStrokeColor
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
+private data class ActiveClipDragState(
+    val clip: ClipItem,
+    val sourceTrack: Track,
+    val originTopYPx: Float,
+    val dragStartMs: Long,
+    val dragOffsetYPx: Float,
+    val targetTrackId: String
+)
+
+private fun normalizedTrackDisplayName(track: Track): String {
+    val raw = track.name.trim()
+    if (raw.isEmpty()) return track.type.label
+    return when {
+        track.type == TrackType.OVERLAY && raw.equals("Overlay / PiP", ignoreCase = true) -> "Overlay"
+        track.type == TrackType.OVERLAY && raw.equals("Overlay Layers", ignoreCase = true) -> "Overlay"
+        track.type == TrackType.TEXT_STICKER && raw.equals("Titles & Shapes", ignoreCase = true) -> "Text"
+        track.type == TrackType.TEXT_STICKER && raw.equals("Text & Stickers", ignoreCase = true) -> "Text"
+        track.type == TrackType.TEXT_STICKER && raw.equals("Titles & Typography", ignoreCase = true) -> "Text"
+        track.type == TrackType.SHAPE && raw.equals("Vector Motion Graphics", ignoreCase = true) -> "Shape"
+        else -> raw
+    }
+}
+
 @Composable
 fun TimelineView(
     project: Project,
@@ -153,6 +180,7 @@ fun TimelineView(
     onDeleteClip: (String) -> Unit = {},
     onToggleKeyframe: (String) -> Unit,
     onAddClipRequested: () -> Unit,
+    onAddOverlayAtTrack: (String, Long) -> Unit = { _, _ -> },
     onRecordVoiceOverRequested: () -> Unit = {},
     isMagneticSnapEnabled: Boolean = true,
     onToggleMagneticSnap: () -> Unit = {},
@@ -200,15 +228,22 @@ fun TimelineView(
     var deletingTrackConfirm by remember { mutableStateOf<Track?>(null) }
     var draggingTargetTrackId by remember { mutableStateOf<String?>(null) }
     var draggingSourceTrackId by remember { mutableStateOf<String?>(null) }
+    var activeClipDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
+    var emptyAddOverlayTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
     LaunchedEffect(selectedClipId) {
         if (selectedClipId != null) {
             selectedTrackId = null
+            emptyAddOverlayTarget = null
         }
     }
     LaunchedEffect(project.tracks) {
         val selId = selectedTrackId
         if (selId != null && project.tracks.none { it.id == selId }) {
             selectedTrackId = null
+        }
+        val emptyTarget = emptyAddOverlayTarget
+        if (emptyTarget != null && project.tracks.none { it.id == emptyTarget.first }) {
+            emptyAddOverlayTarget = null
         }
     }
     LaunchedEffect(openLayersTrigger) {
@@ -729,7 +764,7 @@ fun TimelineView(
                         .verticalScroll(verticalScrollState)
                 ) {
                     project.tracks.forEach { track ->
-                        val trackDisplayName = track.name.ifBlank { track.type.label }
+                        val trackDisplayName = normalizedTrackDisplayName(track)
                         val isEffectsExpanded = track.id in expandedEffectTrackIds
                         val trackEffectsCount = track.clips.sumOf { it.effects.size }
                         val fxPanelHeightDp = if (isEffectsExpanded) {
@@ -749,6 +784,7 @@ fun TimelineView(
                                 TrackType.MAIN_VIDEO -> Icons.Default.Videocam
                                 TrackType.OVERLAY -> Icons.Default.Layers
                                 TrackType.TEXT_STICKER -> Icons.Default.Title
+                                TrackType.SHAPE -> Icons.Default.Category
                                 TrackType.EFFECTS -> Icons.Default.AutoFixHigh
                                 TrackType.ELEMENT -> Icons.Default.AutoAwesome
                                 TrackType.AUDIO -> Icons.Default.MusicNote
@@ -1055,20 +1091,48 @@ fun TimelineView(
                     }
 
                     // 2. Track Rows (vertically synced with left track header rail)
-                    Column(
+                    val trackDensity = LocalDensity.current.density
+                    val trackOriginTopYPxMap = remember(project.tracks, expandedEffectTrackIds, trackDensity) {
+                        var cursorY = 0f
+                        val baseRowPx = 52f * trackDensity
+                        val rowSpacingPx = 2f * trackDensity
+                        buildMap {
+                            project.tracks.forEach { t ->
+                                put(t.id, cursorY)
+                                val fxCount = t.clips.sumOf { it.effects.size }
+                                val fxPx = if (t.id in expandedEffectTrackIds) {
+                                    (fxCount.coerceAtLeast(1) * 26 + 8) * trackDensity
+                                } else 0f
+                                cursorY += baseRowPx + fxPx + rowSpacingPx
+                            }
+                        }
+                    }
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .verticalScroll(verticalScrollState)
                     ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                         project.tracks.forEach { track ->
+                            val isSourceDragging = draggingSourceTrackId == track.id
+                            val trackOriginTopY = trackOriginTopYPxMap[track.id] ?: 0f
+                            val trackEmptyOverlayTimeMs = emptyAddOverlayTarget?.takeIf { it.first == track.id }?.second
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isSourceDragging) 100f else 0f)
+                            ) {
                             TrackRow(
                                 track = track,
                                 allTracks = project.tracks,
                                 expandedEffectTrackIds = expandedEffectTrackIds,
                                 isSelectedTrack = selectedTrackId == track.id && selectedClipId == null,
                                 isDropTarget = draggingTargetTrackId == track.id,
-                                isDraggingSourceTrack = draggingSourceTrackId == track.id,
+                                isDraggingSourceTrack = isSourceDragging,
+                                originTopYPx = trackOriginTopY,
+                                activeClipDragId = activeClipDrag?.clip?.id,
+                                emptyAddOverlayTimeMs = trackEmptyOverlayTimeMs,
                                 projectDurationMs = project.durationMs,
                                 currentTimeMsFlow = currentTimeMsFlow,
                                 fallbackTimeMs = currentTimeMs,
@@ -1083,15 +1147,35 @@ fun TimelineView(
                                     draggingSourceTrackId = sourceId
                                     draggingTargetTrackId = targetId
                                 },
+                                onActiveClipDragChange = { dragState ->
+                                    if (dragState != null) {
+                                        emptyAddOverlayTarget = null
+                                    }
+                                    activeClipDrag = dragState
+                                },
+                                onEmptyLongPress = { trackId, timeMs ->
+                                    selectedTrackId = trackId
+                                    onSelectClip(null)
+                                    emptyAddOverlayTarget = trackId to timeMs
+                                },
+                                onDismissEmptyOverlay = {
+                                    emptyAddOverlayTarget = null
+                                },
+                                onAddOverlayAtTrack = { trackId, timeMs ->
+                                    emptyAddOverlayTarget = null
+                                    onAddOverlayAtTrack(trackId, timeMs)
+                                },
                                 onMoveClip = onMoveClip,
                                 onMoveClipToTrack = onMoveClipToTrack,
                                 onOpenTransitionEditor = onOpenTransitionEditor,
                                 onEditLayerClip = onEditLayerClip,
                                 onSelectClip = { clipId ->
+                                    emptyAddOverlayTarget = null
                                     if (clipId != null) selectedTrackId = null
                                     onSelectClip(clipId)
                                 },
                                 onClearSelection = {
+                                    emptyAddOverlayTarget = null
                                     selectedTrackId = null
                                     onSelectClip(null)
                                 },
@@ -1100,6 +1184,7 @@ fun TimelineView(
                                 onMoveClipTiming = onMoveClipTiming,
                                 onMoveEffectWindow = onMoveEffectWindow
                             )
+                            }
                             if (track.id in expandedEffectTrackIds) {
                                 val trackEffects = remember(track.clips) {
                                     track.clips.flatMap { clip -> clip.effects.map { fx -> clip to fx } }
@@ -1401,6 +1486,70 @@ fun TimelineView(
                                 }
                             }
                             Spacer(modifier = Modifier.height(2.dp))
+                        }
+                        }
+
+                        // Floating Dragged Clip Overlay — ALWAYS renders above every track row, clip, and expanded effects lane
+                        val dragging = activeClipDrag
+                        if (dragging != null) {
+                            val dragFill = themedTrackColor(dragging.sourceTrack.type, palette)
+                            val dragFg = contrastForegroundFor(dragFill)
+                            val dragClipShape = RoundedCornerShape((uiConfig.cornerRadiusDp * 0.45f).dp)
+                            val dragStartXDp = (dragging.dragStartMs / 1000f * pxPerSecond).dp
+                            val dragWidthDp = (dragging.clip.durationMs / 1000f * pxPerSecond).coerceAtLeast(44f).dp
+                            val targetTrackName = project.tracks
+                                .firstOrNull { it.id == dragging.targetTrackId }
+                                ?.let { normalizedTrackDisplayName(it) }
+                                ?: normalizedTrackDisplayName(dragging.sourceTrack)
+                            val isCrossTrack = dragging.targetTrackId != dragging.sourceTrack.id
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = dragStartXDp)
+                                    .width(dragWidthDp)
+                                    .height(48.dp)
+                                    .zIndex(500f)
+                                    .graphicsLayer {
+                                        translationY = dragging.originTopYPx + 2f * trackDensity + dragging.dragOffsetYPx
+                                    }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Surface(
+                                    color = dragFill.copy(alpha = 0.96f),
+                                    shape = dragClipShape,
+                                    shadowElevation = 8.dp,
+                                    border = BorderStroke(2.dp, palette.accentTertiary),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("timeline_dragging_clip_overlay_${dragging.clip.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = dragging.clip.title,
+                                                color = dragFg,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (isCrossTrack) "→ $targetTrackName" else String.format(java.util.Locale.US, "%.1fs", dragging.clip.durationMs / 1000f),
+                                                color = if (isCrossTrack) palette.accentTertiary else dragFg.copy(alpha = 0.8f),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2174,6 +2323,9 @@ private fun TrackRow(
     isSelectedTrack: Boolean,
     isDropTarget: Boolean,
     isDraggingSourceTrack: Boolean,
+    originTopYPx: Float,
+    activeClipDragId: String?,
+    emptyAddOverlayTimeMs: Long?,
     projectDurationMs: Long,
     currentTimeMsFlow: StateFlow<Long>?,
     fallbackTimeMs: Long,
@@ -2185,6 +2337,10 @@ private fun TrackRow(
     allClipEdges: List<Triple<String, Long, Long>>,
     onSnapGuideChange: (Long?) -> Unit,
     onDraggingTrackStateChange: (sourceTrackId: String?, targetTrackId: String?) -> Unit,
+    onActiveClipDragChange: (ActiveClipDragState?) -> Unit,
+    onEmptyLongPress: (trackId: String, timeMs: Long) -> Unit,
+    onDismissEmptyOverlay: () -> Unit,
+    onAddOverlayAtTrack: (trackId: String, timeMs: Long) -> Unit,
     onMoveClip: (String, Long) -> Unit,
     onMoveClipToTrack: (String, String, Long) -> Unit,
     onOpenTransitionEditor: (String) -> Unit,
@@ -2198,9 +2354,19 @@ private fun TrackRow(
 ) {
     val palette = studioPalette()
     val uiConfig = studioUiConfig()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current.density
     val trackFill = themedTrackColor(track.type, palette)
     val trackStroke = themedTrackStrokeColor(track.type, palette)
     val clipShape = RoundedCornerShape((uiConfig.cornerRadiusDp * 0.45f).dp)
+    val currentPxPerSecondRow by rememberUpdatedState(pxPerSecond)
+    val currentTrackIdRow by rememberUpdatedState(track.id)
+    val currentOriginTopYPx by rememberUpdatedState(originTopYPx)
+    val currentOnEmptyLongPress by rememberUpdatedState(onEmptyLongPress)
+    val currentOnClearSelection by rememberUpdatedState(onClearSelection)
+    val currentOnDismissEmptyOverlay by rememberUpdatedState(onDismissEmptyOverlay)
+    val currentOnActiveClipDragChange by rememberUpdatedState(onActiveClipDragChange)
+    val currentEmptyOverlayTimeMs by rememberUpdatedState(emptyAddOverlayTimeMs)
     Surface(
         color = when {
             isDropTarget -> palette.accentPrimary.copy(alpha = 0.24f)
@@ -2219,11 +2385,22 @@ private fun TrackRow(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    onClearSelection()
+                .pointerInput(track.id) {
+                    detectTapGestures(
+                        onTap = {
+                            if (currentEmptyOverlayTimeMs != null) {
+                                currentOnDismissEmptyOverlay()
+                            } else {
+                                currentOnClearSelection()
+                            }
+                        },
+                        onLongPress = { offset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val pxSec = (currentPxPerSecondRow * density).coerceAtLeast(1f)
+                            val timeMs = ((offset.x / pxSec) * 1000f).roundToLong().coerceAtLeast(0L)
+                            currentOnEmptyLongPress(currentTrackIdRow, timeMs)
+                        }
+                    )
                 }
         ) {
             val context = LocalContext.current
@@ -2309,14 +2486,16 @@ private fun TrackRow(
                 )
 
                 // Outer clip wrapper so left/right arrow trim handles sit flush at clip edges above body clipping
+                val isGhostSourceClip = isDragging && activeClipDragId == clip.id
                 Box(
                     modifier = Modifier
                         .offset(x = clipStartXDp)
                         .width(clipWidthDp)
                         .height(48.dp)
                         .zIndex(if (isDragging) 10f else if (isSelected) 2f else 0f)
+                        .alpha(if (isGhostSourceClip) 0.22f else 1f)
                         .graphicsLayer {
-                            translationY = if (isDragging) dragOffsetYPx else 0f
+                            translationY = if (isDragging && !isGhostSourceClip) dragOffsetYPx else 0f
                         }
                         .padding(vertical = 2.dp)
                 ) {
@@ -2348,6 +2527,16 @@ private fun TrackRow(
                                         dragTargetTrackId = origin.id
                                         isDragging = true
                                         currentOnDraggingTrackStateChange(origin.id, null)
+                                        currentOnActiveClipDragChange(
+                                            ActiveClipDragState(
+                                                clip = c,
+                                                sourceTrack = origin,
+                                                originTopYPx = currentOriginTopYPx,
+                                                dragStartMs = startOriginMs,
+                                                dragOffsetYPx = 0f,
+                                                targetTrackId = origin.id
+                                            )
+                                        )
                                         currentOnSelectClip(c.id)
                                     },
                                     onDragEnd = {
@@ -2364,6 +2553,7 @@ private fun TrackRow(
                                         dragOffsetYPx = 0f
                                         dragTargetTrackId = origin.id
                                         currentOnDraggingTrackStateChange(null, null)
+                                        currentOnActiveClipDragChange(null)
                                         currentOnSnapGuideChange(null)
                                     },
                                     onDragCancel = {
@@ -2373,6 +2563,7 @@ private fun TrackRow(
                                         dragTargetTrackId = origin.id
                                         dragTargetStartMs = currentClip.startTimeMs
                                         currentOnDraggingTrackStateChange(null, null)
+                                        currentOnActiveClipDragChange(null)
                                         currentOnSnapGuideChange(null)
                                     },
                                     onDrag = { change, dragAmount ->
@@ -2404,6 +2595,16 @@ private fun TrackRow(
                                         dragOffsetYPx = accumY
                                         dragTargetTrackId = targetId
                                         currentOnDraggingTrackStateChange(origin.id, targetId.takeIf { it != origin.id })
+                                        currentOnActiveClipDragChange(
+                                            ActiveClipDragState(
+                                                clip = c,
+                                                sourceTrack = origin,
+                                                originTopYPx = currentOriginTopYPx,
+                                                dragStartMs = snapped,
+                                                dragOffsetYPx = accumY,
+                                                targetTrackId = targetId
+                                            )
+                                        )
                                         currentOnSnapGuideChange(guide)
                                     }
                                 )
@@ -2855,6 +3056,54 @@ private fun TrackRow(
                     }
                 }
             }
+
+            // Long-press empty layer overlay displaying "+" to add an overlay directly on this layer
+            if (emptyAddOverlayTimeMs != null) {
+                val anchorXDp = ((emptyAddOverlayTimeMs / 1000f * pxPerSecond) - 24f).coerceAtLeast(4f).dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(30f)
+                        .background(palette.accentPrimary.copy(alpha = 0.14f))
+                        .border(1.5.dp, palette.accentPrimary.copy(alpha = 0.72f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            onDismissEmptyOverlay()
+                        }
+                ) {
+                    Surface(
+                        color = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary,
+                        shape = RoundedCornerShape(10.dp),
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .offset(x = anchorXDp)
+                            .align(Alignment.CenterStart)
+                            .minimumInteractiveComponentSize()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onAddOverlayAtTrack(track.id, emptyAddOverlayTimeMs)
+                            }
+                            .testTag("timeline_empty_add_overlay_${track.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+",
+                                color = palette.onAccentPrimary,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -3253,6 +3502,7 @@ private fun LayersOrderDialog(
                                     TrackType.OVERLAY,
                                     TrackType.ELEMENT,
                                     TrackType.TEXT_STICKER,
+                                    TrackType.SHAPE,
                                     TrackType.EFFECTS,
                                     TrackType.AUDIO,
                                     TrackType.MAIN_VIDEO
@@ -3314,7 +3564,7 @@ private fun LayersOrderDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = track.name,
+                                    text = normalizedTrackDisplayName(track),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = palette.textPrimary,
                                     fontWeight = FontWeight.SemiBold,

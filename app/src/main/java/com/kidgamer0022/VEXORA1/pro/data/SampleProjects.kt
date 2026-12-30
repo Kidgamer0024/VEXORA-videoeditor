@@ -179,8 +179,8 @@ object SampleProjects {
             durationMs = 10_000L,
             tracks = listOf(
                 Track(id = mainVideoTrackId, name = "Video Track 1", type = TrackType.MAIN_VIDEO, clips = listOf(cityClip)),
-                Track(id = shapeTrackId, name = "Vector Motion Graphics", type = TrackType.OVERLAY, clips = listOf(shapeClip)),
-                Track(id = textTrackId, name = "Titles & Typography", type = TrackType.TEXT_STICKER, clips = listOf(titleClip)),
+                Track(id = shapeTrackId, name = "Shape", type = TrackType.SHAPE, clips = listOf(shapeClip)),
+                Track(id = textTrackId, name = "Text", type = TrackType.TEXT_STICKER, clips = listOf(titleClip)),
                 Track(id = audioTrackId, name = "Audio BGM", type = TrackType.AUDIO, clips = listOf(audioClip))
             )
         )
@@ -272,7 +272,7 @@ object SampleProjects {
             durationMs = 12_000L,
             tracks = listOf(
                 Track(id = mainTrackId, name = "Aerial 4K Track", type = TrackType.MAIN_VIDEO, clips = listOf(droneClip)),
-                Track(id = textTrackId, name = "Cinematic Lower Third", type = TrackType.TEXT_STICKER, clips = listOf(titleClip))
+                Track(id = textTrackId, name = "Text", type = TrackType.TEXT_STICKER, clips = listOf(titleClip))
             )
         )
     }

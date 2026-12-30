@@ -368,6 +368,12 @@ class EditorViewModel(
     private val _initialAddSideTool = MutableStateFlow(AddSidePanelTool.NONE)
     val initialAddSideTool: StateFlow<AddSidePanelTool> = _initialAddSideTool.asStateFlow()
 
+    private val _pendingAddLayerTargetTrackId = MutableStateFlow<String?>(null)
+    val pendingAddLayerTargetTrackId: StateFlow<String?> = _pendingAddLayerTargetTrackId.asStateFlow()
+
+    private val _pendingAddLayerTargetTimeMs = MutableStateFlow<Long?>(null)
+    val pendingAddLayerTargetTimeMs: StateFlow<Long?> = _pendingAddLayerTargetTimeMs.asStateFlow()
+
     private val _replacingClipId = MutableStateFlow<String?>(null)
     val replacingClipId: StateFlow<String?> = _replacingClipId.asStateFlow()
 
@@ -746,7 +752,7 @@ class EditorViewModel(
                 )
                 tracks += Track(
                     id = textTrackId,
-                    name = "Text & Stickers",
+                    name = "Text",
                     type = TrackType.TEXT_STICKER,
                     clips = listOf(
                         ClipItem(
@@ -814,7 +820,7 @@ class EditorViewModel(
                 )
                 tracks += Track(
                     id = textTrackId,
-                    name = "Text & Stickers",
+                    name = "Text",
                     type = TrackType.TEXT_STICKER,
                     clips = listOf(
                         ClipItem(
@@ -854,7 +860,7 @@ class EditorViewModel(
                 )
                 tracks += Track(
                     id = overlayTrackId,
-                    name = "Overlay Layers",
+                    name = "Overlay",
                     type = TrackType.OVERLAY,
                     clips = listOf(
                         ClipItem(
@@ -907,7 +913,7 @@ class EditorViewModel(
                 )
                 tracks += Track(
                     id = textTrackId,
-                    name = "Text & Stickers",
+                    name = "Text",
                     type = TrackType.TEXT_STICKER,
                     clips = listOf(
                         ClipItem(
@@ -1150,19 +1156,42 @@ class EditorViewModel(
             _initialAddLayerTab.value = AddLayerTab.MEDIA
             _initialAddSideTool.value = AddSidePanelTool.NONE
             _replacingClipId.value = null
+            _pendingAddLayerTargetTrackId.value = null
+            _pendingAddLayerTargetTimeMs.value = null
         }
         _showAddLayerDialog.value = show
     }
 
     fun openAddLayerOnTab(tab: AddLayerTab) {
         _replacingClipId.value = null
+        _pendingAddLayerTargetTrackId.value = null
+        _pendingAddLayerTargetTimeMs.value = null
         _initialAddSideTool.value = AddSidePanelTool.NONE
         _initialAddLayerTab.value = tab
         _showAddLayerDialog.value = true
     }
 
+    fun openAddLayerForTrack(trackId: String, timeMs: Long) {
+        val targetTrack = currentProject.value.tracks.find { it.id == trackId }
+        _replacingClipId.value = null
+        _pendingAddLayerTargetTrackId.value = targetTrack?.id
+        _pendingAddLayerTargetTimeMs.value = timeMs.coerceAtLeast(0L)
+        _initialAddSideTool.value = AddSidePanelTool.NONE
+        _initialAddLayerTab.value = when (targetTrack?.type) {
+            TrackType.AUDIO -> AddLayerTab.AUDIO
+            TrackType.SHAPE -> AddLayerTab.SHAPE
+            else -> AddLayerTab.MEDIA
+        }
+        if (targetTrack?.type == TrackType.TEXT_STICKER) {
+            _initialAddSideTool.value = AddSidePanelTool.TEXT
+        }
+        _showAddLayerDialog.value = true
+    }
+
     fun openAddLayerWithSideTool(sideTool: AddSidePanelTool) {
         _replacingClipId.value = null
+        _pendingAddLayerTargetTrackId.value = null
+        _pendingAddLayerTargetTimeMs.value = null
         _initialAddSideTool.value = sideTool
         _showAddLayerDialog.value = true
     }
@@ -1205,7 +1234,22 @@ class EditorViewModel(
             _undoToastMessage.value = "Replaced clip with '${first.title}'"
             syncCurrentProjectToCloud()
         } else {
-            clips.forEach { clip ->
+            val targetTrackId = _pendingAddLayerTargetTrackId.value
+            val targetTimeMs = _pendingAddLayerTargetTimeMs.value
+            val targetTrack = targetTrackId?.let { id -> currentProject.value.tracks.find { it.id == id } }
+            clips.forEach { rawClip ->
+                val clip = if (targetTrack != null &&
+                    (rawClip.type == com.kidgamer0022.VEXORA1.pro.model.ClipType.AUDIO) == (targetTrack.type == TrackType.AUDIO)
+                ) {
+                    rawClip.copy(
+                        trackId = targetTrack.id,
+                        startTimeMs = targetTimeMs ?: rawClip.startTimeMs
+                    )
+                } else if (targetTimeMs != null) {
+                    rawClip.copy(startTimeMs = targetTimeMs)
+                } else {
+                    rawClip
+                }
                 repository.addClipToTrack(clip.trackId, clip)
                 if (clip.type != com.kidgamer0022.VEXORA1.pro.model.ClipType.AUDIO) {
                     _selectedClipId.value = clip.id

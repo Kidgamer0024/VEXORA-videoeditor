@@ -392,7 +392,7 @@ fun EffectsStackEditor(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No effects applied to this clip yet.\nTap '+ Browse FX ($totalCount+)' to explore Animated Backgrounds, filters, blur, lighting, glitch & more.",
+                    text = "No effects applied to this clip yet.\nTap '+ Browse FX ($totalCount+)' to explore filters, blur, lighting, glitch & more.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     modifier = Modifier.padding(16.dp)

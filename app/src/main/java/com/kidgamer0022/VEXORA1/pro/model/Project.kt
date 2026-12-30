@@ -161,8 +161,9 @@ data class OrderedVisualLayer(
 fun TrackType.renderWeight(): Int = when (this) {
     TrackType.MAIN_VIDEO -> 0
     TrackType.OVERLAY -> 1
-    TrackType.TEXT_STICKER -> 2
-    TrackType.ELEMENT -> 3
-    TrackType.EFFECTS -> 4
-    TrackType.AUDIO -> 5
+    TrackType.SHAPE -> 2
+    TrackType.TEXT_STICKER -> 3
+    TrackType.ELEMENT -> 4
+    TrackType.EFFECTS -> 5
+    TrackType.AUDIO -> 6
 }

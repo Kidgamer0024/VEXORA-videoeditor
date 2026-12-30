@@ -3011,33 +3011,6 @@ private fun TemplatesCategoryContent(
                 cameraPreset = CameraMotionPreset.ORBIT_SWAY
             ),
             MotionTemplatePreset(
-                "tpl_bg_aurora",
-                "Aurora backdrop",
-                "Background",
-                "Flowing northern-light animated background layer for lyrics and quotes.",
-                isAnimatedBg = true,
-                effectKernel = EffectKernel.AURORA_RIBBONS,
-                glowStrokeColor = 0xFF10B981
-            ),
-            MotionTemplatePreset(
-                "tpl_bg_starfield",
-                "Starfield warp stage",
-                "Background",
-                "Deep-space animated starfield backdrop ready for center titles.",
-                isAnimatedBg = true,
-                effectKernel = EffectKernel.STARFIELD_WARP,
-                glowStrokeColor = 0xFFFFFFFF
-            ),
-            MotionTemplatePreset(
-                "tpl_bg_liquid",
-                "Liquid mesh canvas",
-                "Background",
-                "Soft orbiting gradient blobs behind stickers and social callouts.",
-                isAnimatedBg = true,
-                effectKernel = EffectKernel.LIQUID_MESH,
-                glowStrokeColor = 0xFFFF3366
-            ),
-            MotionTemplatePreset(
                 "tpl_end_thanks",
                 "Thanks for watching",
                 "End Screen",
