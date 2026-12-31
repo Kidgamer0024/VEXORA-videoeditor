@@ -4748,11 +4748,12 @@ class EditorViewModel(
 
         val points = listOf(clip.startTimeMs) + sortedCuts + listOf(clip.endTimeMs)
         val pieces = points.zipWithNext().mapIndexed { idx, (s, e) ->
-            clip.copy(
-                id = if (idx == 0) clip.id else java.util.UUID.randomUUID().toString(),
-                title = "${clip.title} #${idx + 1}",
-                startTimeMs = s,
-                durationMs = (e - s).coerceAtLeast(100L)
+            ProjectRepository.sliceClipForRange(
+                clip = clip,
+                segStartMs = s,
+                segDurationMs = (e - s).coerceAtLeast(100L),
+                newId = if (idx == 0) clip.id else java.util.UUID.randomUUID().toString(),
+                newTitle = "${clip.title} #${idx + 1}"
             )
         }
         val updatedTracks = proj.tracks.map { t ->

@@ -276,6 +276,7 @@ object ProjectJsonCodec {
         obj.put("colorHex", clip.colorHex)
         obj.put("startTimeMs", clip.startTimeMs)
         obj.put("durationMs", clip.durationMs)
+        if (clip.sourceStartOffsetMs != 0L) obj.put("sourceStartOffsetMs", clip.sourceStartOffsetMs)
         obj.put("speed", clip.speed.toDouble())
         obj.put("preserveAudioPitch", clip.preserveAudioPitch)
         obj.put("isReversed", clip.isReversed)
@@ -1288,6 +1289,7 @@ object ProjectJsonCodec {
             colorHex = obj.optLong("colorHex", 0xFF121722),
             startTimeMs = obj.optLong("startTimeMs", 0L),
             durationMs = obj.optLong("durationMs", 3000L).coerceAtLeast(200L),
+            sourceStartOffsetMs = obj.optLong("sourceStartOffsetMs", 0L).coerceAtLeast(0L),
             speed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.1f, 8.0f),
             preserveAudioPitch = obj.optBoolean("preserveAudioPitch", true),
             isReversed = obj.optBoolean("isReversed", false),

@@ -669,18 +669,19 @@ class ProjectRepository(
                 val firstDuration = splitTimeMs - clip.startTimeMs
                 val secondDuration = clip.endTimeMs - splitTimeMs
 
-                val firstClip = clip.copy(
-                    durationMs = firstDuration,
-                    beatMarkersMs = clip.beatMarkersMs.filter { it < firstDuration }
+                val firstClip = sliceClipForRange(
+                    clip = clip,
+                    segStartMs = clip.startTimeMs,
+                    segDurationMs = firstDuration,
+                    newId = clip.id,
+                    newTitle = clip.title
                 )
-                val secondClip = clip.copy(
-                    id = UUID.randomUUID().toString(),
-                    title = "${clip.title} (Part 2)",
-                    startTimeMs = splitTimeMs,
-                    durationMs = secondDuration,
-                    beatMarkersMs = clip.beatMarkersMs
-                        .filter { it >= firstDuration }
-                        .map { (it - firstDuration).coerceIn(0L, secondDuration) }
+                val secondClip = sliceClipForRange(
+                    clip = clip,
+                    segStartMs = splitTimeMs,
+                    segDurationMs = secondDuration,
+                    newId = UUID.randomUUID().toString(),
+                    newTitle = "${clip.title} (Part 2)"
                 )
                 val newClips = track.clips.flatMap {
                     if (it.id == clipId) listOf(firstClip, secondClip) else listOf(it)
@@ -708,22 +709,16 @@ class ProjectRepository(
                 val newClips = track.clips.flatMap { clip ->
                     if (clip.id == clipId) {
                         var offset = clip.startTimeMs
-                        var relOffset = 0L
                         (0 until count).map { idx ->
                             val segDur = partDuration + if (idx == count - 1) remainder else 0L
-                            val segEndRel = relOffset + segDur
-                            val segMarkers = clip.beatMarkersMs
-                                .filter { it in relOffset until segEndRel }
-                                .map { (it - relOffset).coerceIn(0L, segDur) }
-                            val seg = clip.copy(
-                                id = if (idx == 0) clip.id else UUID.randomUUID().toString(),
-                                title = "${clip.title.substringBefore(" (")} (${idx + 1}/$count)",
-                                startTimeMs = offset,
-                                durationMs = segDur,
-                                beatMarkersMs = segMarkers
+                            val seg = sliceClipForRange(
+                                clip = clip,
+                                segStartMs = offset,
+                                segDurationMs = segDur,
+                                newId = if (idx == 0) clip.id else UUID.randomUUID().toString(),
+                                newTitle = "${clip.title.substringBefore(" (")} (${idx + 1}/$count)"
                             )
                             offset += segDur
-                            relOffset += segDur
                             seg
                         }
                     } else {
@@ -2710,7 +2705,30 @@ class ProjectRepository(
         val updatedTracks = cur.tracks.map { track ->
             track.copy(
                 clips = track.clips.map { clip ->
-                    if (clip.id == clipId) clip.copy(startTimeMs = clampedStart, durationMs = clampedDur) else clip
+                    if (clip.id != clipId) {
+                        clip
+                    } else {
+                        val deltaStart = clampedStart - clip.startTimeMs
+                        val newEndMs = clampedStart + clampedDur
+                        val endStayedFixed = kotlin.math.abs(newEndMs - clip.endTimeMs) <= 2L
+                        val startStayedFixed = deltaStart == 0L
+                        val deltaDur = clampedDur - clip.durationMs
+                        when {
+                            deltaStart != 0L && endStayedFixed ->
+                                shiftClipForLeftTrim(clip, clampedStart, clampedDur)
+                            startStayedFixed && deltaDur != 0L && clip.isReversed -> {
+                                val safeSpeed = clip.speed.coerceIn(0.1f, 8.0f)
+                                val deltaSource = (-deltaDur * safeSpeed).toLong()
+                                val nextOffset = (clip.sourceStartOffsetMs + deltaSource).coerceAtLeast(0L)
+                                clip.copy(
+                                    startTimeMs = clampedStart,
+                                    durationMs = clampedDur,
+                                    sourceStartOffsetMs = nextOffset
+                                )
+                            }
+                            else -> clip.copy(startTimeMs = clampedStart, durationMs = clampedDur)
+                        }
+                    }
                 }
             )
         }
@@ -3094,5 +3112,252 @@ class ProjectRepository(
             updateCurrentProject(nextProject, "Shift Subtitles (${deltaMs}ms)")
         }
         return movedCount
+    }
+
+    companion object {
+        private fun sliceKeyframeList(
+            keyframes: List<Keyframe>,
+            relStart: Long,
+            relEnd: Long,
+            evaluateAt: (Long) -> Float
+        ): List<Keyframe> {
+            if (keyframes.isEmpty()) return emptyList()
+            val sorted = keyframes.sortedBy { it.timeMs }
+            val segDur = (relEnd - relStart).coerceAtLeast(0L)
+            val inside = sorted
+                .filter { it.timeMs in relStart..relEnd }
+                .map { it.copy(id = UUID.randomUUID().toString(), timeMs = (it.timeMs - relStart).coerceIn(0L, segDur)) }
+                .toMutableList()
+            val hasBefore = sorted.any { it.timeMs < relStart }
+            val hasAfter = sorted.any { it.timeMs > relEnd }
+            if (hasBefore && inside.none { it.timeMs == 0L }) {
+                val boundaryEasing = sorted.lastOrNull { it.timeMs < relStart }?.easing
+                    ?: EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f)
+                inside.add(0, Keyframe(timeMs = 0L, value = evaluateAt(relStart), easing = boundaryEasing))
+            }
+            if (hasAfter && inside.none { it.timeMs == segDur }) {
+                inside.add(Keyframe(timeMs = segDur, value = evaluateAt(relEnd)))
+            }
+            return inside.sortedBy { it.timeMs }
+        }
+
+        private fun shiftKeyframeList(
+            keyframes: List<Keyframe>,
+            deltaStartMs: Long
+        ): List<Keyframe> {
+            if (keyframes.isEmpty() || deltaStartMs == 0L) return keyframes
+            return keyframes.map { kf ->
+                kf.copy(timeMs = (kf.timeMs - deltaStartMs).coerceAtLeast(0L))
+            }
+        }
+
+        private fun sliceParamKeyframes(
+            paramKeyframes: Map<String, List<Keyframe>>,
+            relStart: Long,
+            relEnd: Long
+        ): Map<String, List<Keyframe>> {
+            if (paramKeyframes.isEmpty()) return emptyMap()
+            return buildMap {
+                paramKeyframes.forEach { (key, list) ->
+                    val sliced = sliceKeyframeList(list, relStart, relEnd) { t ->
+                        com.kidgamer0022.VEXORA1.pro.model.ParamKeyframeEngine.evaluateTrack(
+                            keyframes = list,
+                            fallback = list.firstOrNull()?.value ?: 0f,
+                            clipLocalMs = t
+                        )
+                    }
+                    if (sliced.isNotEmpty()) put(key, sliced)
+                }
+            }
+        }
+
+        private fun shiftParamKeyframes(
+            paramKeyframes: Map<String, List<Keyframe>>,
+            deltaStartMs: Long
+        ): Map<String, List<Keyframe>> {
+            if (paramKeyframes.isEmpty() || deltaStartMs == 0L) return paramKeyframes
+            return paramKeyframes.mapValues { (_, list) -> shiftKeyframeList(list, deltaStartMs) }
+        }
+
+        private fun sliceWaveform(
+            samples: List<Float>,
+            originalDurationMs: Long,
+            relStart: Long,
+            relEnd: Long
+        ): List<Float> {
+            if (samples.isEmpty() || originalDurationMs <= 0L) return samples
+            val startFrac = (relStart.toFloat() / originalDurationMs.toFloat()).coerceIn(0f, 1f)
+            val endFrac = (relEnd.toFloat() / originalDurationMs.toFloat()).coerceIn(startFrac, 1f)
+            val fromIdx = (startFrac * samples.size).toInt().coerceIn(0, samples.lastIndex)
+            val toIdx = (endFrac * samples.size).toInt().coerceIn(fromIdx + 1, samples.size)
+            return samples.subList(fromIdx, toIdx).toList()
+        }
+
+        private fun sliceSpeedRamp(
+            points: List<com.kidgamer0022.VEXORA1.pro.model.SpeedRampPoint>,
+            originalDurationMs: Long,
+            relStart: Long,
+            relEnd: Long
+        ): List<com.kidgamer0022.VEXORA1.pro.model.SpeedRampPoint> {
+            if (points.size < 2 || originalDurationMs <= 0L) return points
+            val fStart = (relStart.toFloat() / originalDurationMs.toFloat()).coerceIn(0f, 1f)
+            val fEnd = (relEnd.toFloat() / originalDurationMs.toFloat()).coerceIn(fStart, 1f)
+            val span = (fEnd - fStart).coerceAtLeast(1e-4f)
+            val result = mutableListOf<com.kidgamer0022.VEXORA1.pro.model.SpeedRampPoint>()
+            val inside = points
+                .filter { it.positionFraction in fStart..fEnd }
+                .map { it.copy(positionFraction = ((it.positionFraction - fStart) / span).coerceIn(0f, 1f)) }
+                .sortedBy { it.positionFraction }
+            if (inside.none { it.positionFraction <= 0.001f }) {
+                result.add(
+                    com.kidgamer0022.VEXORA1.pro.model.SpeedRampPoint(
+                        positionFraction = 0f,
+                        speed = KeyframeEvaluator.evaluateSpeedRampFactor(points, fStart)
+                    )
+                )
+            }
+            result.addAll(inside)
+            if (inside.none { it.positionFraction >= 0.999f }) {
+                result.add(
+                    com.kidgamer0022.VEXORA1.pro.model.SpeedRampPoint(
+                        positionFraction = 1f,
+                        speed = KeyframeEvaluator.evaluateSpeedRampFactor(points, fEnd)
+                    )
+                )
+            }
+            return result.sortedBy { it.positionFraction }
+        }
+
+        fun sliceClipForRange(
+            clip: ClipItem,
+            segStartMs: Long,
+            segDurationMs: Long,
+            newId: String,
+            newTitle: String
+        ): ClipItem {
+            val origDur = clip.durationMs.coerceAtLeast(1L)
+            val relStart = (segStartMs - clip.startTimeMs).coerceIn(0L, origDur)
+            val relEnd = (relStart + segDurationMs.coerceAtLeast(1L)).coerceIn(relStart + 1L, origDur)
+            val actualSegDur = (relEnd - relStart).coerceAtLeast(1L)
+
+            val newSourceOffset = if (clip.isReversed) {
+                val totalSpan = KeyframeEvaluator.computeSourceAdvanceMs(clip, origDur)
+                val endSpan = KeyframeEvaluator.computeSourceAdvanceMs(clip, relEnd)
+                (clip.sourceStartOffsetMs + (totalSpan - endSpan).coerceAtLeast(0L)).coerceAtLeast(0L)
+            } else {
+                (clip.sourceStartOffsetMs + KeyframeEvaluator.computeSourceAdvanceMs(clip, relStart)).coerceAtLeast(0L)
+            }
+
+            val slicedKfTracks = buildMap<AnimatableProperty, KeyframeTrack> {
+                clip.keyframeTracks.forEach { (prop, track) ->
+                    val sliced = sliceKeyframeList(track.keyframes, relStart, relEnd) { t ->
+                        KeyframeEvaluator.interpolate(track, t, track.keyframes.firstOrNull()?.value ?: 0f)
+                    }
+                    if (sliced.isNotEmpty()) put(prop, KeyframeTrack(prop, sliced))
+                }
+            }
+
+            val slicedElementParams = sliceParamKeyframes(clip.elementParamKeyframes, relStart, relEnd)
+
+            val slicedEffects = clip.effects.mapNotNull { fx ->
+                val fxStart = fx.startOffsetMs.coerceAtLeast(0L)
+                val fxEnd = fx.durationMs?.let { fxStart + it.coerceAtLeast(0L) }
+                if (fxEnd != null && fxEnd <= relStart) return@mapNotNull null
+                if (fxStart >= relEnd) return@mapNotNull null
+                val nextFxStart = (fxStart - relStart).coerceAtLeast(0L)
+                val nextFxDur = fxEnd?.let { (it.coerceAtMost(relEnd) - fxStart.coerceAtLeast(relStart)).coerceAtLeast(1L) }
+                val nextLegacyKf = sliceKeyframeList(fx.keyframes, relStart, relEnd) { t ->
+                    com.kidgamer0022.VEXORA1.pro.model.ParamKeyframeEngine.evaluateTrack(fx.keyframes, fx.intensity, t)
+                }
+                val nextParamKf = sliceParamKeyframes(fx.paramKeyframes, relStart, relEnd)
+                fx.copy(
+                    id = if (relStart == 0L) fx.id else UUID.randomUUID().toString(),
+                    startOffsetMs = nextFxStart,
+                    durationMs = nextFxDur,
+                    keyframes = nextLegacyKf,
+                    paramKeyframes = nextParamKf
+                )
+            }
+
+            val slicedBeatMarkers = clip.beatMarkersMs
+                .filter { it in relStart until relEnd }
+                .map { (it - relStart).coerceIn(0L, actualSegDur) }
+
+            val slicedMarkers = clip.markers
+                .filter { it.timeMs in relStart..relEnd }
+                .map { marker ->
+                    marker.copy(
+                        id = if (relStart == 0L) marker.id else UUID.randomUUID().toString(),
+                        timeMs = (marker.timeMs - relStart).coerceIn(0L, actualSegDur)
+                    )
+                }
+
+            return clip.copy(
+                id = newId,
+                title = newTitle,
+                startTimeMs = segStartMs,
+                durationMs = actualSegDur,
+                sourceStartOffsetMs = newSourceOffset,
+                inTransition = if (relStart == 0L) clip.inTransition else null,
+                speedRampPoints = sliceSpeedRamp(clip.speedRampPoints, origDur, relStart, relEnd),
+                keyframeTracks = slicedKfTracks,
+                elementParamKeyframes = slicedElementParams,
+                effects = slicedEffects,
+                waveformSamples = sliceWaveform(clip.waveformSamples, origDur, relStart, relEnd),
+                beatMarkersMs = slicedBeatMarkers,
+                markers = slicedMarkers
+            )
+        }
+
+        fun shiftClipForLeftTrim(
+            clip: ClipItem,
+            newStartTimeMs: Long,
+            newDurationMs: Long
+        ): ClipItem {
+            val deltaStart = newStartTimeMs - clip.startTimeMs
+            if (deltaStart == 0L) {
+                return clip.copy(startTimeMs = newStartTimeMs, durationMs = newDurationMs)
+            }
+            val safeSpeed = clip.speed.coerceIn(0.1f, 8.0f)
+            val newSourceOffset = if (clip.isReversed) {
+                clip.sourceStartOffsetMs.coerceAtLeast(0L)
+            } else {
+                val sourceDelta = if (deltaStart > 0L) {
+                    KeyframeEvaluator.computeSourceAdvanceMs(clip, deltaStart)
+                } else {
+                    -(((-deltaStart) * safeSpeed).toLong())
+                }
+                (clip.sourceStartOffsetMs + sourceDelta).coerceAtLeast(0L)
+            }
+
+            val shiftedKfTracks = clip.keyframeTracks.mapValues { (prop, track) ->
+                KeyframeTrack(prop, shiftKeyframeList(track.keyframes, deltaStart))
+            }
+            val shiftedElementParams = shiftParamKeyframes(clip.elementParamKeyframes, deltaStart)
+            val shiftedEffects = clip.effects.map { fx ->
+                fx.copy(
+                    startOffsetMs = (fx.startOffsetMs - deltaStart).coerceAtLeast(0L),
+                    keyframes = shiftKeyframeList(fx.keyframes, deltaStart),
+                    paramKeyframes = shiftParamKeyframes(fx.paramKeyframes, deltaStart)
+                )
+            }
+            val shiftedBeatMarkers = clip.beatMarkersMs
+                .map { it - deltaStart }
+                .filter { it in 0L..newDurationMs }
+            val shiftedMarkers = clip.markers
+                .map { it.copy(timeMs = it.timeMs - deltaStart) }
+                .filter { it.timeMs in 0L..newDurationMs }
+
+            return clip.copy(
+                startTimeMs = newStartTimeMs,
+                durationMs = newDurationMs,
+                sourceStartOffsetMs = newSourceOffset,
+                keyframeTracks = shiftedKfTracks,
+                elementParamKeyframes = shiftedElementParams,
+                effects = shiftedEffects,
+                beatMarkersMs = shiftedBeatMarkers,
+                markers = shiftedMarkers
+            )
+        }
     }
 }

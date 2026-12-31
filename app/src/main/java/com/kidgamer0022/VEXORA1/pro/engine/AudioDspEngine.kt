@@ -178,10 +178,11 @@ object AudioDspEngine {
             val clipSampleLen = ((clip.durationMs / 1000.0) * EXPORT_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
             val endSample = (startSample + clipSampleLen).coerceAtMost(totalFrames)
             val speed = clip.speed.coerceIn(0.1f, 8.0f)
+            val sourceOffsetSamples = ((clip.sourceStartOffsetMs.coerceAtLeast(0L) / 1000.0) * EXPORT_SAMPLE_RATE).toFloat()
 
             for (dstIdx in startSample until endSample) {
                 val localIdx = dstIdx - startSample
-                val srcIdxFloat = localIdx * speed
+                val srcIdxFloat = sourceOffsetSamples + localIdx * speed
                 val src0 = srcIdxFloat.toInt()
                 if (src0 !in left.indices) break
                 val src1 = min(src0 + 1, left.lastIndex)

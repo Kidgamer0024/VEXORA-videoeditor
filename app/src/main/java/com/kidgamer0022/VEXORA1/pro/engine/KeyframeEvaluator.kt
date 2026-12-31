@@ -121,13 +121,14 @@ object KeyframeEvaluator {
         return 1.0f
     }
 
-    fun mapTimelineToSourceTimeMs(clip: ClipItem, globalTimeMs: Long): Long {
+    fun computeSourceAdvanceMs(clip: ClipItem, localDeltaMs: Long): Long {
         val dur = clip.durationMs.coerceAtLeast(1L)
-        val localMs = (globalTimeMs - clip.startTimeMs).coerceIn(0L, dur)
+        val clampedDelta = localDeltaMs.coerceIn(0L, dur)
+        if (clampedDelta <= 0L) return 0L
         val safeSpeed = clip.speed.coerceIn(0.1f, 8.0f)
-        val scaledMs = if (clip.speedRampPoints.size >= 2) {
+        return if (clip.speedRampPoints.size >= 2) {
             val steps = 24
-            val targetFrac = localMs.toFloat() / dur.toFloat()
+            val targetFrac = clampedDelta.toFloat() / dur.toFloat()
             val dtFrac = targetFrac / steps
             var accMs = 0f
             for (s in 0 until steps) {
@@ -136,18 +137,25 @@ object KeyframeEvaluator {
                 val midSpeed = evaluateSpeedRampFactor(clip.speedRampPoints, (f0 + f1) * 0.5f) * safeSpeed
                 accMs += dtFrac * dur.toFloat() * midSpeed
             }
-            accMs.toLong()
+            accMs.toLong().coerceAtLeast(0L)
         } else {
-            (localMs * safeSpeed).toLong()
+            (clampedDelta * safeSpeed).toLong().coerceAtLeast(0L)
         }
-        val totalSourceSpan = (dur * safeSpeed).toLong().coerceAtLeast(1L)
-        val clamped = scaledMs.coerceAtLeast(0L)
+    }
+
+    fun mapTimelineToSourceTimeMs(clip: ClipItem, globalTimeMs: Long): Long {
+        val dur = clip.durationMs.coerceAtLeast(1L)
+        val localMs = (globalTimeMs - clip.startTimeMs).coerceIn(0L, dur)
+        val safeSpeed = clip.speed.coerceIn(0.1f, 8.0f)
+        val clamped = computeSourceAdvanceMs(clip, localMs)
+        val totalSourceSpan = computeSourceAdvanceMs(clip, dur).coerceAtLeast(1L)
+        val sourceOffset = clip.sourceStartOffsetMs.coerceAtLeast(0L)
         val multiCamOffset = clip.multiCamConfig?.let { mc ->
             mc.angles.getOrNull(mc.activeAngleIndex)?.syncOffsetMs ?: 0L
         } ?: 0L
-        val shifted = (clamped + multiCamOffset).coerceAtLeast(0L)
+        val shifted = (sourceOffset + clamped + multiCamOffset).coerceAtLeast(0L)
         return if (clip.isReversed) {
-            (totalSourceSpan - clamped.coerceAtMost(totalSourceSpan) + multiCamOffset).coerceAtLeast(0L)
+            (sourceOffset + (totalSourceSpan - clamped.coerceAtMost(totalSourceSpan)) + multiCamOffset).coerceAtLeast(0L)
         } else {
             shifted
         }

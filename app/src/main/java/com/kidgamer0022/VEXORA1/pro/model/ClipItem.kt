@@ -616,6 +616,7 @@ data class ClipItem(
     val colorHex: Long = 0xFF121722,
     val startTimeMs: Long,
     val durationMs: Long,
+    val sourceStartOffsetMs: Long = 0L,
     val speed: Float = 1.0f,
     val preserveAudioPitch: Boolean = true,
     val isReversed: Boolean = false,
