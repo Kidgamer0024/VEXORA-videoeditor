@@ -54,6 +54,7 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
 
     fun setContinuousRender(enabled: Boolean) {
         if (continuousRender == enabled) return
+        val wasContinuous = continuousRender
         continuousRender = enabled
         val updateSchedule = Runnable {
             runCatching {
@@ -66,6 +67,9 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
                 } else {
                     vsyncScheduled = false
                     choreographer.removeFrameCallback(vsyncCallback)
+                    if (wasContinuous) {
+                        glThread?.requestRender()
+                    }
                 }
             }
         }

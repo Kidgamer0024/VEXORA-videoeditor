@@ -238,6 +238,7 @@ class VideoOesPlayerManager(
 
         // Record desired state immediately so next GL frame doesn't re-enqueue duplicates
         val requestedSeekMs = sourceTimeMs
+        val forceSeekOnPause = playingChanged && !isPlaying
         slot.lastSyncedPlaying = isPlaying
         slot.lastSpeed = speed
         if (!isPlaying || needPlayingResync || needInitialPrepare) {
@@ -248,7 +249,7 @@ class VideoOesPlayerManager(
         runCatching {
             controlExecutor.execute {
                 if (released || slot.failed) return@execute
-                syncPlayerOnControlThread(slot, requestedSeekMs, isPlaying, speed)
+                syncPlayerOnControlThread(slot, requestedSeekMs, isPlaying, speed, forceSeekOnPause)
             }
         }
     }
@@ -257,7 +258,8 @@ class VideoOesPlayerManager(
         slot: OesSlot,
         sourceTimeMs: Long,
         isPlaying: Boolean,
-        speed: Float
+        speed: Float,
+        forceSeekOnPause: Boolean = false
     ) {
         if (slot.player == null && !slot.preparing) {
             slot.preparing = true
@@ -290,6 +292,11 @@ class VideoOesPlayerManager(
                     if (w > 0 && h > 0) {
                         slot.videoWidth = w
                         slot.videoHeight = h
+                        onRequestRender()
+                    }
+                }
+                mp.setOnSeekCompleteListener {
+                    if (!released && !slot.failed) {
                         onRequestRender()
                     }
                 }
@@ -329,7 +336,7 @@ class VideoOesPlayerManager(
         }
 
         if (slot.prepared) {
-            applyPlaybackAndSeekLocked(slot, sourceTimeMs, isPlaying, speed)
+            applyPlaybackAndSeekLocked(slot, sourceTimeMs, isPlaying, speed, forceSeekOnPause)
         }
     }
 
@@ -337,7 +344,8 @@ class VideoOesPlayerManager(
         slot: OesSlot,
         sourceTimeMs: Long,
         isPlaying: Boolean,
-        speed: Float
+        speed: Float,
+        forceSeekOnPause: Boolean = false
     ) {
         val player = slot.player ?: return
         if (released || !slot.prepared || slot.failed) return
@@ -377,15 +385,18 @@ class VideoOesPlayerManager(
                     }
                 }
             } else {
-                if (player.isPlaying) {
+                val wasPlaying = player.isPlaying
+                if (wasPlaying) {
                     player.pause()
                 }
                 val actualPos = runCatching { player.currentPosition.toLong() }.getOrDefault(-1000L)
-                if (!slot.hasValidFrame || abs(actualPos - clampedMs) >= 12L) {
+                val toleranceMs = if (forceSeekOnPause || wasPlaying) 4L else 12L
+                if (!slot.hasValidFrame || abs(actualPos - clampedMs) >= toleranceMs) {
                     seekPlayerClosest(player, clampedMs)
                     slot.lastSeekSourceMs = clampedMs
                     slot.lastSyncWallMs = nowMs
                 }
+                onRequestRender()
             }
         }
     }

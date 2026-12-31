@@ -76,4 +76,84 @@ class VexoraEffectPreviewTest {
 
         cache.remove(halfKey)
     }
+
+    @Test
+    fun pausedVideoPrefersGlOverStaleCachedFrameAndSwitchesWhenExactBucketExists() {
+        val pipeline = HardwareRenderPipeline()
+        pipeline.markGlSurfaceState(true)
+
+        val uri = "content://test/paused_frame_${System.nanoTime()}.mp4"
+        val clip = ClipItem(
+            id = "clip_pause_test",
+            trackId = "track_v1",
+            title = "Video",
+            type = ClipType.VIDEO_SAMPLE,
+            mediaUri = uri,
+            startTimeMs = 0L,
+            durationMs = 5000L
+        )
+        pipeline.markOesActive(uri, true)
+
+        val poolField = GpuTexturePool::class.java.getDeclaredField("previewFrameCache").apply { isAccessible = true }
+        val latestField = GpuTexturePool::class.java.getDeclaredField("latestFrameByUriScale").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val cache = poolField.get(GpuTexturePool) as android.util.LruCache<String, Bitmap>
+        @Suppress("UNCHECKED_CAST")
+        val latestMap = latestField.get(GpuTexturePool) as java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Bitmap>>
+
+        val staleBmp = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        val staleKey = GpuTexturePool.cacheKey(uri, 0L, PreviewRenderScale.FULL.maxEdgePx)
+        cache.put(staleKey, staleBmp)
+        latestMap["$uri@${PreviewRenderScale.FULL.maxEdgePx}"] = 0L to staleBmp
+
+        // Paused at 2400ms with only frame 0 cached: must keep GL OES alive instead of showing stale frame 0
+        assertFalse(
+            pipeline.hasExactCachedFrameForClip(
+                clip = clip,
+                sourceTimeMs = 2400L,
+                useProxies = false,
+                previewScale = PreviewRenderScale.FULL,
+                resourceBitmaps = emptyMap()
+            )
+        )
+        assertTrue(
+            pipeline.shouldPreferGlBasePassWhenPaused(
+                clip = clip,
+                sourceTimeMs = 2400L,
+                useProxies = false,
+                previewScale = PreviewRenderScale.FULL,
+                resourceBitmaps = emptyMap()
+            )
+        )
+
+        // Once exact bucket for 2400ms is cached, Compose is allowed to render it
+        val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(uri).coerceAtLeast(8L)
+        val exactBucket = (2400L / intervalMs) * intervalMs
+        val exactKey = GpuTexturePool.cacheKey(uri, exactBucket, PreviewRenderScale.HALF.maxEdgePx)
+        val exactBmp = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        cache.put(exactKey, exactBmp)
+
+        assertTrue(
+            pipeline.hasExactCachedFrameForClip(
+                clip = clip,
+                sourceTimeMs = 2400L,
+                useProxies = false,
+                previewScale = PreviewRenderScale.FULL,
+                resourceBitmaps = emptyMap()
+            )
+        )
+        assertFalse(
+            pipeline.shouldPreferGlBasePassWhenPaused(
+                clip = clip,
+                sourceTimeMs = 2400L,
+                useProxies = false,
+                previewScale = PreviewRenderScale.FULL,
+                resourceBitmaps = emptyMap()
+            )
+        )
+
+        cache.remove(staleKey)
+        cache.remove(exactKey)
+        latestMap.remove("$uri@${PreviewRenderScale.FULL.maxEdgePx}")
+    }
 }

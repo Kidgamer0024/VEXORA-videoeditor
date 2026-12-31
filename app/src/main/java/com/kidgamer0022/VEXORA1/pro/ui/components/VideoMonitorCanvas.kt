@@ -308,7 +308,11 @@ fun VideoMonitorCanvas(
                 renderGlBasePass = needsGlBasePass
             )
             if (needsGlBasePass || lastGlBasePassEnabled != false) {
-                glView.requestRenderIfIdle()
+                if (isPlaying) {
+                    glView.requestRenderIfIdle()
+                } else {
+                    glView.requestRender()
+                }
             }
             lastGlBasePassEnabled = needsGlBasePass
         } else {
@@ -435,7 +439,7 @@ fun VideoMonitorCanvas(
                             renderGlBasePass = needsGlBasePass
                         )
                         if (needsGlBasePass || lastGlBasePassEnabled != false) {
-                            glView.requestRenderIfIdle()
+                            glView.requestRender()
                         }
                         lastGlBasePassEnabled = needsGlBasePass
                     }
@@ -466,7 +470,7 @@ fun VideoMonitorCanvas(
                                     cachedTransformLookup = lookup,
                                     renderGlBasePass = needsGlAfterLoad
                                 )
-                                glView.requestRenderIfIdle()
+                                glView.requestRender()
                                 lastGlBasePassEnabled = needsGlAfterLoad
                             }
                             frameRevision++
@@ -1699,6 +1703,16 @@ private fun canComposeRenderBasePass(
         if (!layer.isRenderableByGlBasePass) continue
         val clip = layer.clip
         if (clip.type == ClipType.VIDEO_SAMPLE && (!clip.mediaUri.isNullOrBlank() || clip.assetResId != null)) {
+            if (activePipeline.shouldPreferGlBasePassWhenPaused(
+                    clip = clip,
+                    sourceTimeMs = layer.sourceTimeMs,
+                    useProxies = useProxies,
+                    previewScale = previewScale,
+                    resourceBitmaps = clipBitmaps
+                )
+            ) {
+                return false
+            }
             val bmp = activePipeline.getFrameImageBitmapForClip(
                 clip = clip,
                 sourceTimeMs = layer.sourceTimeMs,

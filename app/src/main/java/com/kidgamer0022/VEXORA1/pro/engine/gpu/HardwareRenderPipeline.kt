@@ -58,6 +58,8 @@ class HardwareRenderPipeline {
     private val defaultGrading = ColorGradingSettings()
     private val oesFailedUris = ConcurrentHashMap.newKeySet<String>()
     private val activeOesUris = ConcurrentHashMap.newKeySet<String>()
+    private val knownVideoUris = ConcurrentHashMap.newKeySet<String>()
+    private val knownStaticImageUris = ConcurrentHashMap.newKeySet<String>()
 
     private val colorFilterCache = object : LruCache<ColorGradingSettings, CachedColorMatrixEntry>(64) {
         override fun sizeOf(key: ColorGradingSettings, value: CachedColorMatrixEntry): Int = 1
@@ -84,7 +86,13 @@ class HardwareRenderPipeline {
     fun isOesFailed(uriString: String): Boolean = oesFailedUris.contains(uriString)
 
     fun markOesActive(uriString: String, active: Boolean) {
-        if (active) activeOesUris.add(uriString) else activeOesUris.remove(uriString)
+        if (active) {
+            activeOesUris.add(uriString)
+            knownVideoUris.add(uriString)
+            knownStaticImageUris.remove(uriString)
+        } else {
+            activeOesUris.remove(uriString)
+        }
     }
 
     fun isOesActive(uriString: String): Boolean = activeOesUris.contains(uriString)
@@ -440,6 +448,85 @@ class HardwareRenderPipeline {
     }
 
     /**
+     * Checks whether the exact bucket for [sourceTimeMs] is already cached without falling back
+     * to a stale `latestFrameByUriScale` or `0L` frame.
+     */
+    fun hasExactCachedFrameForClip(
+        clip: ClipItem,
+        sourceTimeMs: Long,
+        useProxies: Boolean,
+        previewScale: PreviewRenderScale,
+        resourceBitmaps: Map<Int, ImageBitmap>
+    ): Boolean {
+        val preferredUri = if (useProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
+            clip.proxyUri
+        } else {
+            clip.mediaUri
+        }
+        if (!preferredUri.isNullOrBlank()) {
+            val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
+            val bucket = (sourceTimeMs / intervalMs) * intervalMs
+            val primaryEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
+                minOf(720, previewScale.maxEdgePx)
+            } else {
+                previewScale.maxEdgePx
+            }
+            if (com.kidgamer0022.VEXORA1.pro.engine.GifFrameDecoder.getCachedFrameAt(preferredUri, primaryEdge, sourceTimeMs) != null) {
+                return true
+            }
+            if (GpuTexturePool.getCachedPreviewFrame(preferredUri, bucket, primaryEdge) != null) {
+                return true
+            }
+            if (primaryEdge > PreviewRenderScale.HALF.maxEdgePx &&
+                GpuTexturePool.getCachedPreviewFrame(preferredUri, bucket, PreviewRenderScale.HALF.maxEdgePx) != null
+            ) {
+                return true
+            }
+            if (primaryEdge != PreviewRenderScale.QUARTER.maxEdgePx &&
+                GpuTexturePool.getCachedPreviewFrame(preferredUri, bucket, PreviewRenderScale.QUARTER.maxEdgePx) != null
+            ) {
+                return true
+            }
+            return false
+        }
+        return clip.assetResId?.let { resourceBitmaps[it] != null } ?: false
+    }
+
+    /**
+     * When paused, keeps the GL OES base pass alive for forward video clips unless the exact frame
+     * bucket at [sourceTimeMs] is already cached, preventing stale frame-0/previous-frame takeovers.
+     */
+    fun shouldPreferGlBasePassWhenPaused(
+        clip: ClipItem,
+        sourceTimeMs: Long,
+        useProxies: Boolean,
+        previewScale: PreviewRenderScale,
+        resourceBitmaps: Map<Int, ImageBitmap>
+    ): Boolean {
+        if (clip.type != ClipType.VIDEO_SAMPLE) return false
+        val preferredUri = if (useProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
+            clip.proxyUri
+        } else {
+            clip.mediaUri
+        } ?: return false
+        if (preferredUri.isBlank() || clip.isReversed || clip.speedRampPoints.isNotEmpty() || isOesFailed(preferredUri)) {
+            return false
+        }
+        if (knownStaticImageUris.contains(preferredUri)) return false
+        val isLikelyVideo = activeOesUris.contains(preferredUri) ||
+            knownVideoUris.contains(preferredUri) ||
+            (clip.colorHex != 0x00000000L && !preferredUri.contains("/images/"))
+        if (!isLikelyVideo) return false
+        return !hasExactCachedFrameForClip(
+            clip = clip,
+            sourceTimeMs = sourceTimeMs,
+            useProxies = useProxies,
+            previewScale = previewScale,
+            resourceBitmaps = resourceBitmaps
+        )
+    }
+
+    /**
      * Decodes/streams visible clip frames and 3D texture URIs on Dispatchers.IO into GpuTexturePool.
      * Returns only the count of newly decoded frames/sequences so Compose only invalidates when new data lands.
      */
@@ -466,6 +553,13 @@ class HardwareRenderPipeline {
                 val isVid = clip.type == ClipType.VIDEO_SAMPLE &&
                     DeviceMediaScanner.isVideoUri(appCtx, targetUri, isVideoHint = likelyVideoHint)
                 val isGif = !isVid && DeviceMediaScanner.isGifUri(appCtx, targetUri)
+                if (isVid) {
+                    knownVideoUris.add(targetUri)
+                    knownStaticImageUris.remove(targetUri)
+                } else if (!isGif) {
+                    knownStaticImageUris.add(targetUri)
+                    knownVideoUris.remove(targetUri)
+                }
 
                 // Zero-copy OES path handles forward base-pass videos directly on GL hardware without CPU readback.
                 val handledByOes = layer.isRenderableByGlBasePass &&

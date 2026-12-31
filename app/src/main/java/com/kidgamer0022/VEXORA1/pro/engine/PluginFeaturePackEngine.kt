@@ -98,7 +98,7 @@ data class PackCatalogSummary(
  * Kotlin Plugin Feature Packs. Zero dynamic code loading (.dex/.jar/.so).
  */
 object PluginFeaturePackEngine {
-    const val PLUGIN_PLATFORM_VERSION = "1.8302"
+    const val PLUGIN_PLATFORM_VERSION = "1.8303"
     const val EXPECTED_ACTION_MATRIX_TOTAL = 100_000
     const val EXPECTED_DOMAIN_SUITE_TOTAL = 40_261
     const val EXPECTED_SUBSYSTEM_TOTAL = 7_200
