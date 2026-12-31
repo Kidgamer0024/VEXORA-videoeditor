@@ -246,6 +246,8 @@ object SequentialVideoDecoder {
 
         @Volatile
         private var permanentlyFailed = false
+        private var initFailureCount = 0
+        private var lastInitFailureMs = 0L
 
         private val executor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "Vexora-VidDec-${uriString.hashCode()}").apply { isDaemon = true }
@@ -305,7 +307,7 @@ object SequentialVideoDecoder {
                 val future = executor.submit(Callable {
                     decodeOnThread(sourceTimeMs, maxEdgePx)
                 })
-                future.get(1500L, TimeUnit.MILLISECONDS)
+                future.get(2500L, TimeUnit.MILLISECONDS)
             } catch (_: Throwable) {
                 null
             }
@@ -323,6 +325,8 @@ object SequentialVideoDecoder {
         private fun ensureInitialized(): Boolean {
             if (initialized) return true
             if (permanentlyFailed) return false
+            val now = System.currentTimeMillis()
+            if (initFailureCount > 0 && (now - lastInitFailureMs) < 300L) return false
             return try {
                 if (!initEgl()) {
                     permanentlyFailed = true
@@ -403,7 +407,11 @@ object SequentialVideoDecoder {
                 initialized = true
                 true
             } catch (_: Throwable) {
-                permanentlyFailed = true
+                initFailureCount++
+                lastInitFailureMs = System.currentTimeMillis()
+                if (initFailureCount >= 3) {
+                    permanentlyFailed = true
+                }
                 releaseResourcesOnThread()
                 false
             }
@@ -470,7 +478,8 @@ object SequentialVideoDecoder {
             if (!ensureFboSize(outW, outH)) return null
 
             var iterations = 0
-            val maxIterations = 240
+            val maxIterations = 540
+            var lastValidEosBitmap: Bitmap? = null
             while (!outputEos && iterations++ < maxIterations) {
                 if (closed) return null
 
@@ -522,16 +531,17 @@ object SequentialVideoDecoder {
                         if (bmp != null) {
                             lastRenderedBitmap = bmp
                             lastRenderedMaxEdge = maxEdgePx
+                            lastValidEosBitmap = bmp
                         }
                         return bmp
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                     outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (inputEos && iterations > 60) break
+                        if (inputEos && iterations > 90) break
                     }
                 }
             }
-            return null
+            return lastValidEosBitmap ?: lastRenderedBitmap
         }
 
         private fun awaitAndUpdateTexImage(st: SurfaceTexture): Boolean {
@@ -744,7 +754,6 @@ object SequentialVideoDecoder {
                         e.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
                         if (eglSurface != EGL10.EGL_NO_SURFACE) e.eglDestroySurface(eglDisplay, eglSurface)
                         if (eglContext != EGL10.EGL_NO_CONTEXT) e.eglDestroyContext(eglDisplay, eglContext)
-                        e.eglTerminate(eglDisplay)
                     }
                 }
             }

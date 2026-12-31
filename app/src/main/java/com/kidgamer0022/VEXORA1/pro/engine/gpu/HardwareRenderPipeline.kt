@@ -60,6 +60,9 @@ class HardwareRenderPipeline {
     private val activeOesUris = ConcurrentHashMap.newKeySet<String>()
     private val knownVideoUris = ConcurrentHashMap.newKeySet<String>()
     private val knownStaticImageUris = ConcurrentHashMap.newKeySet<String>()
+    private val oesReleaseLock = Object()
+    @Volatile private var oesClearPending = false
+    @Volatile private var pendingOesReleaseCount = 0
 
     private val colorFilterCache = object : LruCache<ColorGradingSettings, CachedColorMatrixEntry>(64) {
         override fun sizeOf(key: ColorGradingSettings, value: CachedColorMatrixEntry): Int = 1
@@ -123,8 +126,63 @@ class HardwareRenderPipeline {
         return next
     }
 
+    fun markOesReleasePending() {
+        synchronized(oesReleaseLock) {
+            oesClearPending = true
+        }
+    }
+
+    fun beginOesRelease() {
+        synchronized(oesReleaseLock) {
+            pendingOesReleaseCount++
+        }
+    }
+
+    fun endOesRelease() {
+        synchronized(oesReleaseLock) {
+            if (pendingOesReleaseCount > 0) {
+                pendingOesReleaseCount--
+            }
+            if (pendingOesReleaseCount == 0 && !oesClearPending) {
+                oesReleaseLock.notifyAll()
+            }
+        }
+    }
+
+    fun notifyOesPassCleared() {
+        synchronized(oesReleaseLock) {
+            oesClearPending = false
+            if (pendingOesReleaseCount == 0) {
+                oesReleaseLock.notifyAll()
+            }
+        }
+    }
+
+    fun awaitOesReleases(timeoutMs: Long = 350L) {
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(0L)
+        synchronized(oesReleaseLock) {
+            while (glSurfaceAttached && (oesClearPending || pendingOesReleaseCount > 0)) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                try {
+                    oesReleaseLock.wait(remaining)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
+    }
+
     fun markGlSurfaceState(attached: Boolean) {
         glSurfaceAttached = attached
+        if (!attached) {
+            synchronized(oesReleaseLock) {
+                oesClearPending = false
+                pendingOesReleaseCount = 0
+                oesReleaseLock.notifyAll()
+            }
+        }
         updateTelemetrySnapshot(
             activeLayers = _telemetry.value.activeLayerCount,
             culledLayers = _telemetry.value.culledLayerCount,
@@ -600,6 +658,11 @@ class HardwareRenderPipeline {
                     (isGif && com.kidgamer0022.VEXORA1.pro.engine.GifFrameDecoder.getCachedFrameAt(targetUri, maxEdge, layer.sourceTimeMs) != null)
                 if (alreadyCached) {
                     continue
+                }
+
+                if (isVid) {
+                    // Wait briefly for any transitioning OES MediaPlayer to release its hardware codec slot
+                    awaitOesReleases(timeoutMs = 350L)
                 }
 
                 val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(

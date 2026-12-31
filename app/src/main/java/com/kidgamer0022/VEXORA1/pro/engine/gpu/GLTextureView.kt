@@ -300,7 +300,6 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
                     egl.eglMakeCurrent(display, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
                     if (surface != EGL10.EGL_NO_SURFACE) egl.eglDestroySurface(display, surface)
                     if (context != EGL10.EGL_NO_CONTEXT) egl.eglDestroyContext(display, context)
-                    egl.eglTerminate(display)
                 }
                 synchronized(lock) {
                     exited = true

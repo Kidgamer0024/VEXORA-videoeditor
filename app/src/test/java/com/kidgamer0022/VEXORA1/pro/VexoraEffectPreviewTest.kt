@@ -156,4 +156,29 @@ class VexoraEffectPreviewTest {
         cache.remove(exactKey)
         latestMap.remove("$uri@${PreviewRenderScale.FULL.maxEdgePx}")
     }
+
+    @Test
+    fun oesReleaseBarrierWaitsUntilClearedAndReleased() {
+        val pipeline = HardwareRenderPipeline()
+        pipeline.markGlSurfaceState(true)
+        pipeline.markOesReleasePending()
+        pipeline.beginOesRelease()
+
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val waiter = Thread {
+            pipeline.awaitOesReleases(timeoutMs = 1000L)
+            completed.set(true)
+        }
+        waiter.start()
+        Thread.sleep(40L)
+        assertFalse("IO decode must wait while OES MediaPlayer release is pending", completed.get())
+
+        pipeline.notifyOesPassCleared()
+        Thread.sleep(20L)
+        assertFalse("IO decode must wait until async mp.release() completes", completed.get())
+
+        pipeline.endOesRelease()
+        waiter.join(500L)
+        assertTrue("IO decode must wake immediately once OES pass clears and release finishes", completed.get())
+    }
 }

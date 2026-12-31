@@ -69,6 +69,10 @@ class GpuTimelineRenderer(
         cachedTransformLookup: ((Long, String) -> TransformState?)? = null,
         renderGlBasePass: Boolean = true
     ) {
+        val prev = latestState.get()
+        if (prev?.renderGlBasePass == true && !renderGlBasePass) {
+            pipeline.markOesReleasePending()
+        }
         val rev = sceneRevision.incrementAndGet()
         latestState.set(
             SubmittedState(
@@ -92,6 +96,10 @@ class GpuTimelineRenderer(
         cachedTransformLookup: ((Long, String) -> TransformState?)? = null,
         renderGlBasePass: Boolean = true
     ) {
+        val prev = latestState.get()
+        if (prev?.renderGlBasePass == true && !renderGlBasePass) {
+            pipeline.markOesReleasePending()
+        }
         val rev = sceneRevision.incrementAndGet()
         latestState.set(
             SubmittedState(
@@ -130,6 +138,7 @@ class GpuTimelineRenderer(
         val submitted = latestState.get() ?: return
         if (!submitted.renderGlBasePass) {
             oesManager?.retainOnlyKeys(emptySet())
+            pipeline.notifyOesPassCleared()
             lastBuiltRevision = submitted.revision
             lastBuiltPlan = null
             return

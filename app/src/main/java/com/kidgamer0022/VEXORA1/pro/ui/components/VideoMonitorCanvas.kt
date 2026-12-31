@@ -384,7 +384,7 @@ fun VideoMonitorCanvas(
                 glPair?.first?.requestRenderIfIdle()
                 // Periodically preload newly entered non-OES clips without triggering Compose recomposition
                 while (true) {
-                    delay(120L)
+                    delay(33L)
                     val tNow = currentTimeMsProvider()
                     val proj = latestProject
                     val selId = latestSelectedClipId

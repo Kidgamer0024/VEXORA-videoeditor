@@ -372,13 +372,25 @@ object GpuTexturePool {
             return it
         }
 
-        return runCatching {
-            val retriever = getOrCreateRetriever(context, uriString) ?: return@runCatching null
+        return retrieveFrameWithFallback(context, uriString, sourceTimeMs, maxEdgePx, retryFresh = true)
+    }
+
+    private fun retrieveFrameWithFallback(
+        context: Context,
+        uriString: String,
+        sourceTimeMs: Long,
+        maxEdgePx: Int,
+        retryFresh: Boolean
+    ): Bitmap? {
+        val retriever = getOrCreateRetriever(context, uriString) ?: return null
+        val raw = runCatching {
             synchronized(retriever) {
                 val durMs = videoDurationCache.getOrPut(uriString) {
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull()
-                        ?.coerceAtLeast(0L) ?: 0L
+                    runCatching {
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                            ?.coerceAtLeast(0L) ?: 0L
+                    }.getOrDefault(0L)
                 }
                 val clampedMs = if (durMs > 40L) {
                     sourceTimeMs.coerceIn(0L, durMs - 25L)
@@ -387,40 +399,59 @@ object GpuTexturePool {
                 }
                 val timeUs = clampedMs * 1000L
 
-                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                    retriever.getScaledFrameAtTime(
-                        timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST,
-                        maxEdgePx,
-                        maxEdgePx
-                    ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                        ?: retriever.getScaledFrameAtTime(
-                            timeUs,
-                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                            maxEdgePx,
-                            maxEdgePx
-                        )
-                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } else {
-                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } ?: return@runCatching null
-
-                val sw = ensureSoftwareBitmap(raw)
-                val maxDim = maxOf(sw.width, sw.height)
-                if (maxDim > maxEdgePx) {
-                    val scale = maxEdgePx.toFloat() / maxDim.toFloat()
-                    val scaled = Bitmap.createScaledBitmap(
-                        sw,
-                        (sw.width * scale).roundToInt().coerceAtLeast(1),
-                        (sw.height * scale).roundToInt().coerceAtLeast(1),
-                        true
-                    )
-                    if (scaled !== sw) sw.recycle()
-                    scaled
-                } else {
-                    sw
+                var frame: Bitmap? = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    frame = runCatching {
+                        retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, maxEdgePx, maxEdgePx)
+                    }.getOrNull()
                 }
+                if (frame == null) {
+                    frame = runCatching {
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    }.getOrNull()
+                }
+                if (frame == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    frame = runCatching {
+                        retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxEdgePx, maxEdgePx)
+                    }.getOrNull()
+                }
+                if (frame == null) {
+                    frame = runCatching {
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }.getOrNull()
+                }
+                if (frame == null && timeUs > 0L) {
+                    frame = runCatching {
+                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }.getOrNull()
+                }
+                frame
+            }
+        }.getOrNull()
+
+        if (raw == null && retryFresh) {
+            retrieverPool.remove(uriString)?.let { stale ->
+                runCatching { stale.release() }
+            }
+            return retrieveFrameWithFallback(context, uriString, sourceTimeMs, maxEdgePx, retryFresh = false)
+        }
+        if (raw == null) return null
+
+        return runCatching {
+            val sw = ensureSoftwareBitmap(raw)
+            val maxDim = maxOf(sw.width, sw.height)
+            if (maxDim > maxEdgePx) {
+                val scale = maxEdgePx.toFloat() / maxDim.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    sw,
+                    (sw.width * scale).roundToInt().coerceAtLeast(1),
+                    (sw.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== sw) sw.recycle()
+                scaled
+            } else {
+                sw
             }
         }.getOrNull()
     }

@@ -423,13 +423,22 @@ class VideoOesPlayerManager(
         val mp = slot.player
         slot.player = null
         if (mp != null) {
+            pipeline.beginOesRelease()
             runCatching {
                 controlExecutor.execute {
-                    runCatching { if (mp.isPlaying) mp.stop() }
-                    runCatching { mp.release() }
+                    try {
+                        runCatching { if (mp.isPlaying) mp.stop() }
+                        runCatching { mp.release() }
+                    } finally {
+                        pipeline.endOesRelease()
+                    }
                 }
             }.onFailure {
-                runCatching { mp.release() }
+                try {
+                    runCatching { mp.release() }
+                } finally {
+                    pipeline.endOesRelease()
+                }
             }
         }
         runCatching { slot.surface.release() }
