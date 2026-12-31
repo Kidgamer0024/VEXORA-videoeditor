@@ -253,8 +253,13 @@ fun VideoMonitorCanvas(
                             .append(c.zOrder).append(':')
                             .append(c.startTimeMs).append(':')
                             .append(c.durationMs).append(':')
+                            .append(c.sourceStartOffsetMs).append(':')
                             .append(c.speed).append(':')
                             .append(c.isReversed).append(':')
+                            .append(c.effects.any { it.isEnabled }).append(':')
+                            .append(c.masks.any { it.isEnabled }).append(':')
+                            .append(c.chromaKey?.enabled == true).append(':')
+                            .append(c.motionBlur.enabled).append(':')
                             .append(c.mediaUri.orEmpty()).append(':')
                             .append(c.proxyUri.orEmpty()).append(':')
                             .append(c.proxyStatus.ordinal).append(':')
@@ -1153,7 +1158,10 @@ fun VideoMonitorCanvas(
                                                                         transform = maskedTransform,
                                                                         textMeasurer = textMeasurer,
                                                                         textLayoutCache = textLayoutCache,
-                                                                        useProxies = useProxies
+                                                                        useProxies = useProxies,
+                                                                        project = project,
+                                                                        chromaCache = chromaCache,
+                                                                        rawOriginalOnly = rawOriginalOnly
                                                                     )
                                                                     clip.effects.filter { it.isActiveAt(clipLocalMs) }.forEach { fx ->
                                                                         EffectRenderer.run {
@@ -2346,8 +2354,9 @@ private fun DrawScope.drawModulatedClipLayerContent(
                     resourceBitmaps = clipBitmaps
                 )
             } else null
-            if (srcBmp != null) {
-                val androidBmp = srcBmp.asAndroidBitmap()
+            val androidBloomBmp = srcBmp?.asAndroidBitmap()?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            if (androidBloomBmp != null) {
+                val androidBmp = androidBloomBmp
                 val bmpRatio = androidBmp.width.toFloat() / androidBmp.height.toFloat().coerceAtLeast(1f)
                 val canvasRatio = canvasW / canvasH.coerceAtLeast(1f)
                 val dstW: Float
@@ -2582,7 +2591,7 @@ private fun DrawScope.drawClipLayerContent(
             } else {
                 rawBmp
             }
-            if (bmp != null) {
+            if (bmp != null && !bmp.asAndroidBitmap().isRecycled && bmp.width > 0 && bmp.height > 0) {
                 val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
                 val canvasRatio = canvasW / canvasH.coerceAtLeast(1f)
                 val dstW: Float

@@ -7,6 +7,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.kidgamer0022.VEXORA1.pro.data.DeviceMediaScanner
 import com.kidgamer0022.VEXORA1.pro.engine.ColorGradingCompositor
@@ -389,22 +390,49 @@ class HardwareRenderPipeline {
         if (!preferredUri.isNullOrBlank()) {
             val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
             val bucket = (sourceTimeMs / intervalMs) * intervalMs
-            val maxEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
+            val primaryEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
                 minOf(720, previewScale.maxEdgePx)
             } else {
                 previewScale.maxEdgePx
             }
-            val best = GpuTexturePool.getBestCachedPreviewFrame(
+            var usedEdge = primaryEdge
+            var best = GpuTexturePool.getBestCachedPreviewFrame(
                 uriString = preferredUri,
                 timeBucketMs = bucket,
-                maxEdgePx = maxEdge,
+                maxEdgePx = primaryEdge,
                 sourceTimeMs = sourceTimeMs
             )
+            if (best == null && primaryEdge > PreviewRenderScale.HALF.maxEdgePx) {
+                best = GpuTexturePool.getBestCachedPreviewFrame(
+                    uriString = preferredUri,
+                    timeBucketMs = bucket,
+                    maxEdgePx = PreviewRenderScale.HALF.maxEdgePx,
+                    sourceTimeMs = sourceTimeMs
+                )
+                if (best != null) {
+                    usedEdge = PreviewRenderScale.HALF.maxEdgePx
+                }
+            }
+            if (best == null && primaryEdge != PreviewRenderScale.QUARTER.maxEdgePx) {
+                best = GpuTexturePool.getBestCachedPreviewFrame(
+                    uriString = preferredUri,
+                    timeBucketMs = bucket,
+                    maxEdgePx = PreviewRenderScale.QUARTER.maxEdgePx,
+                    sourceTimeMs = sourceTimeMs
+                )
+                if (best != null) {
+                    usedEdge = PreviewRenderScale.QUARTER.maxEdgePx
+                }
+            }
             if (best != null && !best.second.isRecycled) {
-                val cacheKey = "${preferredUri}@${best.first}@$maxEdge"
+                val cacheKey = "${preferredUri}@${best.first}@$usedEdge"
                 return synchronized(decodedResourceImageCache) {
-                    decodedResourceImageCache.get(cacheKey)
-                        ?: best.second.asImageBitmap().also { decodedResourceImageCache.put(cacheKey, it) }
+                    val existing = decodedResourceImageCache.get(cacheKey)
+                    if (existing != null && !existing.asAndroidBitmap().isRecycled) {
+                        existing
+                    } else {
+                        best.second.asImageBitmap().also { decodedResourceImageCache.put(cacheKey, it) }
+                    }
                 }
             }
         }

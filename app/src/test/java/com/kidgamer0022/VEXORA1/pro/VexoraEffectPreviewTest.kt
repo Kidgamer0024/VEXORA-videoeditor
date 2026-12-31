@@ -1,0 +1,79 @@
+package com.kidgamer0022.VEXORA1.pro
+
+import android.graphics.Bitmap
+import com.kidgamer0022.VEXORA1.pro.engine.gpu.GpuTexturePool
+import com.kidgamer0022.VEXORA1.pro.engine.gpu.HardwareRenderPipeline
+import com.kidgamer0022.VEXORA1.pro.engine.gpu.PreviewRenderScale
+import com.kidgamer0022.VEXORA1.pro.model.ClipItem
+import com.kidgamer0022.VEXORA1.pro.model.ClipType
+import com.kidgamer0022.VEXORA1.pro.model.EffectType
+import com.kidgamer0022.VEXORA1.pro.model.Project
+import com.kidgamer0022.VEXORA1.pro.model.Track
+import com.kidgamer0022.VEXORA1.pro.model.TrackType
+import com.kidgamer0022.VEXORA1.pro.model.VideoEffect
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [36])
+class VexoraEffectPreviewTest {
+
+    @Test
+    fun videoClipWithEffectSwitchesOffGlBasePassAndResolvesHalfScalePlaybackFrame() {
+        val pipeline = HardwareRenderPipeline()
+        pipeline.markGlSurfaceState(true)
+
+        val uri = "content://test/effect_preview_video_${System.nanoTime()}.mp4"
+        val cleanClip = ClipItem(
+            id = "clip_fx_test",
+            trackId = "track_v1",
+            title = "Video",
+            type = ClipType.VIDEO_SAMPLE,
+            mediaUri = uri,
+            startTimeMs = 0L,
+            durationMs = 4000L
+        )
+        val projectWithoutFx = Project(
+            id = "proj_fx",
+            title = "FX Preview",
+            durationMs = 5000L,
+            tracks = listOf(Track(id = "track_v1", name = "Main Video", type = TrackType.MAIN_VIDEO, clips = listOf(cleanClip)))
+        )
+
+        val planNoFx = pipeline.buildFramePlan(projectWithoutFx, currentTimeMs = 500L, selectedClipId = null)
+        assertTrue(planNoFx.layers.single().isRenderableByGlBasePass)
+
+        val fxClip = cleanClip.copy(
+            effects = listOf(VideoEffect(type = EffectType.GLOW, isEnabled = true, intensity = 0.7f))
+        )
+        val projectWithFx = projectWithoutFx.copy(
+            tracks = listOf(Track(id = "track_v1", name = "Main Video", type = TrackType.MAIN_VIDEO, clips = listOf(fxClip)))
+        )
+        val planWithFx = pipeline.buildFramePlan(projectWithFx, currentTimeMs = 500L, selectedClipId = "clip_fx_test")
+        assertFalse(planWithFx.layers.single().isRenderableByGlBasePass)
+
+        // Simulate playback decode path storing frame at HALF scale while previewRenderScale is FULL
+        val halfBmp = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888)
+        val poolField = GpuTexturePool::class.java.getDeclaredField("previewFrameCache").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val cache = poolField.get(GpuTexturePool) as android.util.LruCache<String, Bitmap>
+        val halfKey = GpuTexturePool.cacheKey(uri, 0L, PreviewRenderScale.HALF.maxEdgePx)
+        cache.put(halfKey, halfBmp)
+
+        val resolved = pipeline.getFrameImageBitmapForClip(
+            clip = fxClip,
+            sourceTimeMs = 500L,
+            useProxies = false,
+            previewScale = PreviewRenderScale.FULL,
+            resourceBitmaps = emptyMap()
+        )
+        assertNotNull("Expected FULL preview lookup to fall back to HALF-scale decoded playback frame", resolved)
+
+        cache.remove(halfKey)
+    }
+}

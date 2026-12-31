@@ -129,6 +129,7 @@ class GpuTimelineRenderer(
 
         val submitted = latestState.get() ?: return
         if (!submitted.renderGlBasePass) {
+            oesManager?.retainOnlyKeys(emptySet())
             lastBuiltRevision = submitted.revision
             lastBuiltPlan = null
             return
