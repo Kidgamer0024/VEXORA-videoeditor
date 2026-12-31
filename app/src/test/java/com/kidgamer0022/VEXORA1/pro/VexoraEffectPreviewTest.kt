@@ -63,8 +63,8 @@ class VexoraEffectPreviewTest {
         )
         val planWithFx = pipeline.buildFramePlan(projectWithFx, currentTimeMs = 500L, selectedClipId = "clip_fx_test")
         val layerWithFx = planWithFx.layers.single()
-        assertTrue("GL base pass must remain eligible as fallback until a CPU bitmap is cached", layerWithFx.isRenderableByGlBasePass)
-        assertTrue("GLOW must flag hasBitmapPixelEffects for IO CPU decode", layerWithFx.hasBitmapPixelEffects)
+        assertTrue("GL base pass must remain eligible for zero-copy GLES20 effects", layerWithFx.isRenderableByGlBasePass)
+        assertFalse("GLOW now renders directly on GLES20 shader without CPU bitmap decode", layerWithFx.hasBitmapPixelEffects)
 
         // Simulate playback decode path storing frame at HALF scale while previewRenderScale is FULL
         val halfBmp = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888)
@@ -235,24 +235,80 @@ class VexoraEffectPreviewTest {
     }
 
     @Test
-    fun bitmapPixelEffectsFlagDecodeWhileKeepingGlBasePassFallback() {
+    fun realtimeVideoEffectsStayOnZeroCopyGpuShaderAndOnly3dOrCopyBgRequireCpuDecode() {
         val pipeline = HardwareRenderPipeline()
         pipeline.markGlSurfaceState(true)
         val uri = "content://test/pixel_fx_${System.nanoTime()}.mp4"
 
-        val pixelKernels = listOf(
+        val gpuShaderKernels = listOf(
             EffectKernel.GAUSSIAN_BLUR,
+            EffectKernel.MOTION_BLUR,
+            EffectKernel.RADIAL_BLUR,
             EffectKernel.GLOW,
             EffectKernel.WAVE_WARP,
             EffectKernel.PIXELATE,
             EffectKernel.NEON_EDGES,
             EffectKernel.CHROMATIC_ABERRATION,
             EffectKernel.GLITCH_BLOCK,
-            EffectKernel.MIRROR_SPLIT,
+            EffectKernel.MIRROR_SPLIT
+        )
+        for (kernel in gpuShaderKernels) {
+            val fx = VideoEffect(
+                type = kernel.toLegacyEffectType(),
+                kernel = kernel,
+                isEnabled = true,
+                intensity = 0.8f
+            )
+            val clip = ClipItem(
+                id = "clip_${kernel.name}",
+                trackId = "track_v1",
+                title = "Video",
+                type = ClipType.VIDEO_SAMPLE,
+                mediaUri = uri,
+                startTimeMs = 0L,
+                durationMs = 4000L,
+                effects = listOf(fx)
+            )
+            val project = Project(
+                id = "proj_${kernel.name}",
+                title = "FX Test",
+                durationMs = 5000L,
+                tracks = listOf(Track(id = "track_v1", name = "Main Video", type = TrackType.MAIN_VIDEO, clips = listOf(clip)))
+            )
+            val layer = pipeline.buildFramePlan(project, currentTimeMs = 500L, selectedClipId = null).layers.single()
+            assertTrue("Expected GL base pass enabled for $kernel", layer.isRenderableByGlBasePass)
+            assertFalse("Expected zero-copy GL shader (no CPU decode) for $kernel", layer.hasBitmapPixelEffects)
+
+            val mod = EffectCompositor.evaluateClipModulation(
+                effects = listOf(fx),
+                clipLocalMs = 500L,
+                globalTimeMs = 500L,
+                canvasW = 1080f,
+                canvasH = 1920f,
+                scaleRef = 1f
+            )
+            val gpuParams = com.kidgamer0022.VEXORA1.pro.engine.gpu.GpuEffectParams.fromModulation(
+                mod = mod,
+                quadW = 540f,
+                quadH = 960f,
+                timeMs = 500L
+            )
+            assertTrue("Expected active GpuEffectParams for $kernel", gpuParams.isActive)
+            assertTrue("blurRadiusUv finite for $kernel", gpuParams.blurRadiusUv.isFinite())
+            assertTrue("rgbSplitUvX finite for $kernel", gpuParams.rgbSplitUvX.isFinite())
+            assertTrue("pixelateCols finite for $kernel", gpuParams.pixelateCols.isFinite())
+            assertTrue("waveAmp finite for $kernel", gpuParams.waveAmp.isFinite())
+            assertTrue("edgeStrength finite for $kernel", gpuParams.edgeStrength.isFinite())
+            assertTrue("motionDxUv finite for $kernel", gpuParams.motionDxUv.isFinite())
+            assertTrue("radialZoomStrength finite for $kernel", gpuParams.radialZoomStrength.isFinite())
+            assertTrue("glitchAmount finite for $kernel", gpuParams.glitchAmount.isFinite())
+        }
+
+        val cpuOnlyKernels = listOf(
             EffectKernel.DEPTH_3D_EXTRUDE,
             EffectKernel.COPY_BACKGROUND
         )
-        for (kernel in pixelKernels) {
+        for (kernel in cpuOnlyKernels) {
             val clip = ClipItem(
                 id = "clip_${kernel.name}",
                 trackId = "track_v1",

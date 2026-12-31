@@ -274,11 +274,15 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
                         if (shouldDraw) break
                     }
 
-                    if (resizeNeeded) {
-                        renderer.onSurfaceChanged(gl, drawW, drawH)
+                    try {
+                        if (resizeNeeded) {
+                            renderer.onSurfaceChanged(gl, drawW, drawH)
+                        }
+                        renderer.onDrawFrame(gl)
+                        egl.eglSwapBuffers(display, surface)
+                    } catch (t: Throwable) {
+                        android.util.Log.e("GLTextureView", "GL frame render error", t)
                     }
-                    renderer.onDrawFrame(gl)
-                    egl.eglSwapBuffers(display, surface)
                 }
             } finally {
                 val gpuRenderer = renderer as? GpuTimelineRenderer

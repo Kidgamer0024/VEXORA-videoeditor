@@ -60,6 +60,7 @@ class VideoOesPlayerManager(
         @Volatile var prepared = false
         @Volatile var preparing = false
         @Volatile var failed = false
+        @Volatile var texImageFailCount = 0
         @Volatile var videoWidth = 0
         @Volatile var videoHeight = 0
         @Volatile var durationMs = 0L
@@ -117,12 +118,17 @@ class VideoOesPlayerManager(
         if (slot.framePending.compareAndSet(true, false)) {
             runCatching {
                 slot.surfaceTexture.updateTexImage()
+                slot.texImageFailCount = 0
                 slot.hasValidFrame = true
                 pipeline.markOesActive(uriString, true)
-            }.onFailure {
-                slot.failed = true
-                pipeline.markOesFailed(uriString)
-                return null
+            }.onFailure { err ->
+                slot.texImageFailCount += 1
+                android.util.Log.w("VideoOesPlayerManager", "updateTexImage failed (${slot.texImageFailCount}/3) for $uriString", err)
+                if (slot.texImageFailCount >= 3) {
+                    slot.failed = true
+                    pipeline.markOesFailed(uriString)
+                    return null
+                }
             }
         }
 

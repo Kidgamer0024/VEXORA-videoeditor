@@ -393,6 +393,12 @@ class GpuTimelineRenderer(
                 null -> 0
             }
 
+            val gpuFxParams = GpuEffectParams.fromModulation(
+                mod = fxMod,
+                quadW = quadW,
+                quadH = quadH,
+                timeMs = plan.timeMs
+            )
             val activeProgram = if (useOesForLayer) programOes else program2d
             activeProgram.drawQuad(
                 mvpMatrix = mvpMatrix,
@@ -409,7 +415,8 @@ class GpuTimelineRenderer(
                 lightIntensity = lc?.intensity ?: 1f,
                 lightFeather = lc?.feather ?: 0.65f,
                 lightAngleRad = Math.toRadians((lc?.angleDegrees ?: 45f).toDouble()).toFloat(),
-                lightConeHalfRad = Math.toRadians(((lc?.coneSpreadDegrees ?: 60f) * 0.5f).toDouble()).toFloat()
+                lightConeHalfRad = Math.toRadians(((lc?.coneSpreadDegrees ?: 60f) * 0.5f).toDouble()).toFloat(),
+                effectParams = gpuFxParams
             )
         }
 

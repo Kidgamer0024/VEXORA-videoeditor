@@ -800,7 +800,7 @@ object SequentialVideoDecoder {
         }
     """
 
-    private const val OES_FRAGMENT_SHADER = """
+    private val OES_FRAGMENT_SHADER = """
         #extension GL_OES_EGL_image_external : require
         precision mediump float;
         varying vec2 vTexCoord;
@@ -808,5 +808,5 @@ object SequentialVideoDecoder {
         void main() {
             gl_FragColor = texture2D(uTexture, vTexCoord);
         }
-    """
+    """.trimIndent()
 }

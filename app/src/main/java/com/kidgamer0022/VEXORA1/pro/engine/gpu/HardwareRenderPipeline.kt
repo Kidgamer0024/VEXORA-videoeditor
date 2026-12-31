@@ -88,6 +88,10 @@ class HardwareRenderPipeline {
 
     fun isOesFailed(uriString: String): Boolean = oesFailedUris.contains(uriString)
 
+    fun clearOesFailed(uriString: String) {
+        oesFailedUris.remove(uriString)
+    }
+
     fun markOesActive(uriString: String, active: Boolean) {
         if (active) {
             activeOesUris.add(uriString)
@@ -812,19 +816,7 @@ class HardwareRenderPipeline {
 
     companion object {
         fun requiresBitmapPixelEffects(mod: com.kidgamer0022.VEXORA1.pro.engine.EffectClipModulation): Boolean {
-            return mod.blurPassRadiusPx > 0.6f ||
-                mod.bloomIntensity > 0.01f ||
-                mod.motionBlurDistancePx > 0.6f ||
-                mod.motionBlurPasses.isNotEmpty() ||
-                mod.radialBlurZoomStrength > 0.005f ||
-                mod.rgbSplitPx > 0.5f ||
-                mod.glitchSlices.isNotEmpty() ||
-                (mod.mirrorSpec != null && mod.mirrorSpec.intensity > 0.01f) ||
-                mod.pixelateBlockPx >= 2.5f ||
-                mod.meshWarp?.isActive == true ||
-                mod.edgeGlow != null ||
-                mod.depth3d != null ||
-                mod.copyBackground != null
+            return mod.depth3d != null || mod.copyBackground != null
         }
     }
 }

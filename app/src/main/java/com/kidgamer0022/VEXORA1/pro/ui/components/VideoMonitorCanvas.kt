@@ -970,14 +970,29 @@ fun VideoMonitorCanvas(
                                 opacity = layer.effectiveAlpha
                             )
                             val resolvedBlend = resolveComposeBlendMode(clip)
-                            val preferredUri = if (useProxies && !clip.proxyUri.isNullOrBlank()) clip.proxyUri else clip.mediaUri
+                            val preferredUri = if (useProxies && clip.proxyStatus == com.kidgamer0022.VEXORA1.pro.model.ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) clip.proxyUri else clip.mediaUri
                             val glTextureReady = if (clip.type == ClipType.VIDEO_SAMPLE && !preferredUri.isNullOrBlank()) {
+                                val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
+                                val bucketMs = (layer.sourceTimeMs / intervalMs) * intervalMs
                                 activePipeline.isOesActive(preferredUri) ||
                                     com.kidgamer0022.VEXORA1.pro.engine.GifFrameDecoder.getCachedSequence(preferredUri, previewRenderScale.maxEdgePx) != null ||
-                                    GpuTexturePool.getCachedPreviewFrame(
+                                    GpuTexturePool.getBestCachedPreviewFrame(
                                         uriString = preferredUri,
-                                        timeBucketMs = 0L,
-                                        maxEdgePx = previewRenderScale.maxEdgePx
+                                        timeBucketMs = bucketMs,
+                                        maxEdgePx = previewRenderScale.maxEdgePx,
+                                        sourceTimeMs = layer.sourceTimeMs
+                                    ) != null ||
+                                    GpuTexturePool.getBestCachedPreviewFrame(
+                                        uriString = preferredUri,
+                                        timeBucketMs = bucketMs,
+                                        maxEdgePx = PreviewRenderScale.HALF.maxEdgePx,
+                                        sourceTimeMs = layer.sourceTimeMs
+                                    ) != null ||
+                                    GpuTexturePool.getBestCachedPreviewFrame(
+                                        uriString = preferredUri,
+                                        timeBucketMs = bucketMs,
+                                        maxEdgePx = PreviewRenderScale.QUARTER.maxEdgePx,
+                                        sourceTimeMs = layer.sourceTimeMs
                                     ) != null
                             } else {
                                 true
@@ -1344,14 +1359,22 @@ fun VideoMonitorCanvas(
                                                 }
                                             } else if (!rawOriginalOnly) {
                                                 // GL rendered the video base with exact color matrix + transform;
-                                                // draw enabled procedural effect overlays cleanly on top.
-                                                val activeOverlayFx = clip.effects.filter { it.isEnabled && it.isActiveAt(clipLocalMs) }
+                                                // draw enabled procedural effect overlays (including adjustment layers) cleanly on top.
+                                                val ownOverlayFx = clip.effects
+                                                    .filter { it.isEnabled && it.isActiveAt(clipLocalMs) }
+                                                    .map { it.evaluateAt(clipLocalMs) }
+                                                val adjOverlayFx = if (effectiveEffects.size > clip.effects.size) {
+                                                    effectiveEffects.subList(clip.effects.size, effectiveEffects.size)
+                                                } else {
+                                                    emptyList()
+                                                }
+                                                val activeOverlayFx = ownOverlayFx + adjOverlayFx
                                                 if (activeOverlayFx.isNotEmpty()) {
                                                     clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
                                                         activeOverlayFx.forEach { fx ->
                                                             EffectRenderer.run {
                                                                 drawEffectOverlay(
-                                                                    effect = fx.evaluateAt(clipLocalMs),
+                                                                    effect = fx,
                                                                     canvasW = bw,
                                                                     canvasH = bh,
                                                                     currentTimeMs = drawTimeMs
@@ -1723,7 +1746,18 @@ private fun canComposeRenderBasePass(
         if (clip.type == ClipType.VIDEO_SAMPLE && (!clip.mediaUri.isNullOrBlank() || clip.assetResId != null)) {
             if (layer.hasBitmapPixelEffects) {
                 hasAnyPixelFxVideo = true
-                // Only tear down GL OES once a valid, non-recycled CPU bitmap is actually cached.
+                // Only tear down GL OES once a valid, non-recycled CPU bitmap is actually cached
+                // (and when paused, wait for the exact bucket instead of jumping to stale frame 0).
+                if (!isPlaying && activePipeline.shouldPreferGlBasePassWhenPaused(
+                        clip = clip,
+                        sourceTimeMs = layer.sourceTimeMs,
+                        useProxies = useProxies,
+                        previewScale = previewScale,
+                        resourceBitmaps = clipBitmaps
+                    )
+                ) {
+                    return false
+                }
                 val bmp = activePipeline.getFrameImageBitmapForClip(
                     clip = clip,
                     sourceTimeMs = layer.sourceTimeMs,
