@@ -471,8 +471,9 @@ object GpuTexturePool {
         return runCatching {
             val uri = Uri.parse(uriString)
             val r = MediaMetadataRetriever()
-            if (uri.scheme == "file" && uri.path != null) {
-                r.setDataSource(uri.path)
+            val directPath = SequentialVideoDecoder.resolveDirectPath(uriString, uri)
+            if (directPath != null) {
+                r.setDataSource(directPath)
             } else {
                 r.setDataSource(context.applicationContext, uri)
             }

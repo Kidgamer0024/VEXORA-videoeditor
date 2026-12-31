@@ -23,10 +23,10 @@ import org.robolectric.annotation.Config
 class VexoraPluginPacksTest {
 
     @Test
-    fun versionIsUpdatedTo18304() {
-        assertEquals("1.8304", BuildConfig.VERSION_NAME)
-        assertEquals(13, BuildConfig.VERSION_CODE)
-        assertEquals("1.8304", PluginFeaturePackEngine.PLUGIN_PLATFORM_VERSION)
+    fun versionIsUpdatedTo18305() {
+        assertEquals("1.8305", BuildConfig.VERSION_NAME)
+        assertEquals(14, BuildConfig.VERSION_CODE)
+        assertEquals("1.8305", PluginFeaturePackEngine.PLUGIN_PLATFORM_VERSION)
     }
 
     @Test

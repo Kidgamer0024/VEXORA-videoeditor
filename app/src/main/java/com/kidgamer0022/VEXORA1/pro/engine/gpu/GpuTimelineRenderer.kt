@@ -6,6 +6,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.kidgamer0022.VEXORA1.pro.data.DeviceMediaScanner
+import com.kidgamer0022.VEXORA1.pro.engine.EffectCompositor
 import com.kidgamer0022.VEXORA1.pro.engine.GifFrameDecoder
 import com.kidgamer0022.VEXORA1.pro.model.ClipBlendMode
 import com.kidgamer0022.VEXORA1.pro.model.ClipType
@@ -321,19 +322,44 @@ class GpuTimelineRenderer(
                 else -> Unit
             }
 
+            val clipLocalMs = (plan.timeMs - clip.startTimeMs).coerceAtLeast(0L)
+            val fxMod = if (layer.effectiveEffects.any { it.isEnabled }) {
+                EffectCompositor.evaluateClipModulation(
+                    effects = layer.effectiveEffects,
+                    clipLocalMs = clipLocalMs,
+                    globalTimeMs = plan.timeMs,
+                    canvasW = (quadW * 2f).coerceAtLeast(16f),
+                    canvasH = (quadH * 2f).coerceAtLeast(16f),
+                    scaleRef = (minOf(w, h) / 420f).coerceAtLeast(0.25f)
+                )
+            } else null
+
+            val effTx = tx + (fxMod?.offsetX ?: 0f)
+            val effTy = ty + (fxMod?.offsetY ?: 0f)
+            val effRot = t.rotation + (fxMod?.rotationDeg ?: 0f)
+            val effSkewX = t.skewX + (fxMod?.skewXDeg ?: 0f)
+            val effSx = layer.effectiveScaleX * (fxMod?.scaleXMult ?: 1f)
+            val effSy = layer.effectiveScaleY * (fxMod?.scaleYMult ?: 1f)
+            val finalMatrixVals = if (fxMod?.combinedColorMatrix != null) {
+                EffectCompositor.combineColorMatrices(layer.colorMatrixValues, fxMod.combinedColorMatrix)
+                    ?: layer.colorMatrixValues
+            } else {
+                layer.colorMatrixValues
+            }
+
             // Pivot-anchored model transform: T(center + pivot) -> R(rot) -> Skew(sx, sy) -> S(sx, sy) -> T(-pivot) -> S(quadW, quadH)
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, tx + t.pivotX, ty + t.pivotY, 0f)
-            Matrix.rotateM(modelMatrix, 0, t.rotation, 0f, 0f, 1f)
-            if (kotlin.math.abs(t.skewX) > 0.01f || kotlin.math.abs(t.skewY) > 0.01f) {
+            Matrix.translateM(modelMatrix, 0, effTx + t.pivotX, effTy + t.pivotY, 0f)
+            Matrix.rotateM(modelMatrix, 0, effRot, 0f, 0f, 1f)
+            if (kotlin.math.abs(effSkewX) > 0.01f || kotlin.math.abs(t.skewY) > 0.01f) {
                 val skewMatrix = FloatArray(16)
                 Matrix.setIdentityM(skewMatrix, 0)
-                skewMatrix[4] = kotlin.math.tan(Math.toRadians(t.skewX.toDouble())).toFloat()
+                skewMatrix[4] = kotlin.math.tan(Math.toRadians(effSkewX.toDouble())).toFloat()
                 skewMatrix[1] = kotlin.math.tan(Math.toRadians(t.skewY.toDouble())).toFloat()
                 Matrix.multiplyMM(tempMatrix, 0, modelMatrix, 0, skewMatrix, 0)
                 System.arraycopy(tempMatrix, 0, modelMatrix, 0, 16)
             }
-            Matrix.scaleM(modelMatrix, 0, layer.effectiveScaleX, layer.effectiveScaleY, 1f)
+            Matrix.scaleM(modelMatrix, 0, effSx, effSy, 1f)
             Matrix.translateM(modelMatrix, 0, -t.pivotX, -t.pivotY, 0f)
             Matrix.scaleM(modelMatrix, 0, quadW, quadH, 1f)
 
@@ -375,7 +401,7 @@ class GpuTimelineRenderer(
                 useTexture = useTexture,
                 opacity = layer.effectiveAlpha,
                 wipeProgress = layer.wipeFraction,
-                colorMatrixValues = layer.colorMatrixValues,
+                colorMatrixValues = finalMatrixVals,
                 saturation = layer.colorGrading.saturation,
                 texMatrix = texMatrix,
                 isLight = clip.type == ClipType.LIGHT,

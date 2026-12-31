@@ -256,7 +256,7 @@ fun VideoMonitorCanvas(
                             .append(c.sourceStartOffsetMs).append(':')
                             .append(c.speed).append(':')
                             .append(c.isReversed).append(':')
-                            .append(c.effects.any { it.isEnabled }).append(':')
+                            .append(c.effects.filter { it.isEnabled }.joinToString(",") { it.effectiveKernel.ordinal.toString() }).append(':')
                             .append(c.masks.any { it.isEnabled }).append(':')
                             .append(c.chromaKey?.enabled == true).append(':')
                             .append(c.motionBlur.enabled).append(':')
@@ -1132,7 +1132,7 @@ fun VideoMonitorCanvas(
                                                                     rawOriginalOnly = rawOriginalOnly
                                                                 )
                                                                 clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
-                                                                    clip.effects.filter { it.isActiveAt(clipLocalMs) }.forEach { fx ->
+                                                                    clip.effects.filter { it.isEnabled && it.isActiveAt(clipLocalMs) }.forEach { fx ->
                                                                         EffectRenderer.run {
                                                                             drawEffectOverlay(
                                                                                 effect = fx.evaluateAt(clipLocalMs),
@@ -1167,7 +1167,7 @@ fun VideoMonitorCanvas(
                                                                         chromaCache = chromaCache,
                                                                         rawOriginalOnly = rawOriginalOnly
                                                                     )
-                                                                    clip.effects.filter { it.isActiveAt(clipLocalMs) }.forEach { fx ->
+                                                                    clip.effects.filter { it.isEnabled && it.isActiveAt(clipLocalMs) }.forEach { fx ->
                                                                         EffectRenderer.run {
                                                                             drawEffectOverlay(
                                                                                 effect = fx.evaluateAt(clipLocalMs),
@@ -1290,7 +1290,7 @@ fun VideoMonitorCanvas(
                                                             rawOriginalOnly = rawOriginalOnly
                                                         )
                                                         clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
-                                                            clip.effects.filter { it.isActiveAt(clipLocalMs) }.forEach { fx ->
+                                                            clip.effects.filter { it.isEnabled && it.isActiveAt(clipLocalMs) }.forEach { fx ->
                                                                 EffectRenderer.run {
                                                                     drawEffectOverlay(
                                                                         effect = fx.evaluateAt(clipLocalMs),
@@ -1325,7 +1325,7 @@ fun VideoMonitorCanvas(
                                                                 chromaCache = chromaCache,
                                                                 rawOriginalOnly = rawOriginalOnly
                                                             )
-                                                            clip.effects.filter { it.isActiveAt(clipLocalMs) }.forEach { fx ->
+                                                            clip.effects.filter { it.isEnabled && it.isActiveAt(clipLocalMs) }.forEach { fx ->
                                                                 EffectRenderer.run {
                                                                     drawEffectOverlay(
                                                                         effect = fx.evaluateAt(clipLocalMs),
@@ -1340,6 +1340,24 @@ fun VideoMonitorCanvas(
                                                 } finally {
                                                     if (layerPaint != null) {
                                                         drawContext.canvas.restore()
+                                                    }
+                                                }
+                                            } else if (!rawOriginalOnly) {
+                                                // GL rendered the video base with exact color matrix + transform;
+                                                // draw enabled procedural effect overlays cleanly on top.
+                                                val activeOverlayFx = clip.effects.filter { it.isEnabled && it.isActiveAt(clipLocalMs) }
+                                                if (activeOverlayFx.isNotEmpty()) {
+                                                    clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
+                                                        activeOverlayFx.forEach { fx ->
+                                                            EffectRenderer.run {
+                                                                drawEffectOverlay(
+                                                                    effect = fx.evaluateAt(clipLocalMs),
+                                                                    canvasW = bw,
+                                                                    canvasH = bh,
+                                                                    currentTimeMs = drawTimeMs
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1698,31 +1716,46 @@ private fun canComposeRenderBasePass(
     previewScale: PreviewRenderScale,
     clipBitmaps: Map<Int, ImageBitmap>
 ): Boolean {
-    if (isPlaying) return false
+    var hasAnyPixelFxVideo = false
     for (layer in framePlan.layers) {
         if (!layer.isRenderableByGlBasePass) continue
         val clip = layer.clip
         if (clip.type == ClipType.VIDEO_SAMPLE && (!clip.mediaUri.isNullOrBlank() || clip.assetResId != null)) {
-            if (activePipeline.shouldPreferGlBasePassWhenPaused(
+            if (layer.hasBitmapPixelEffects) {
+                hasAnyPixelFxVideo = true
+                // Only tear down GL OES once a valid, non-recycled CPU bitmap is actually cached.
+                val bmp = activePipeline.getFrameImageBitmapForClip(
                     clip = clip,
                     sourceTimeMs = layer.sourceTimeMs,
                     useProxies = useProxies,
                     previewScale = previewScale,
                     resourceBitmaps = clipBitmaps
                 )
-            ) {
-                return false
+                if (bmp == null) return false
+            } else {
+                if (isPlaying) return false
+                if (activePipeline.shouldPreferGlBasePassWhenPaused(
+                        clip = clip,
+                        sourceTimeMs = layer.sourceTimeMs,
+                        useProxies = useProxies,
+                        previewScale = previewScale,
+                        resourceBitmaps = clipBitmaps
+                    )
+                ) {
+                    return false
+                }
+                val bmp = activePipeline.getFrameImageBitmapForClip(
+                    clip = clip,
+                    sourceTimeMs = layer.sourceTimeMs,
+                    useProxies = useProxies,
+                    previewScale = previewScale,
+                    resourceBitmaps = clipBitmaps
+                )
+                if (bmp == null) return false
             }
-            val bmp = activePipeline.getFrameImageBitmapForClip(
-                clip = clip,
-                sourceTimeMs = layer.sourceTimeMs,
-                useProxies = useProxies,
-                previewScale = previewScale,
-                resourceBitmaps = clipBitmaps
-            )
-            if (bmp == null) return false
         }
     }
+    if (isPlaying && !hasAnyPixelFxVideo) return false
     return true
 }
 

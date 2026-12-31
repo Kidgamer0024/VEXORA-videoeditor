@@ -63,7 +63,9 @@ data class RenderLayerPlan(
     val motionBlurVelDx: Float,
     val motionBlurVelDy: Float,
     val sourceTimeMs: Long,
-    val isRenderableByGlBasePass: Boolean
+    val isRenderableByGlBasePass: Boolean,
+    val effectiveEffects: List<com.kidgamer0022.VEXORA1.pro.model.VideoEffect> = emptyList(),
+    val hasBitmapPixelEffects: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -76,7 +78,8 @@ data class RenderLayerPlan(
             effectiveScaleY == other.effectiveScaleY &&
             sourceTimeMs == other.sourceTimeMs &&
             transitionType == other.transitionType &&
-            transitionProgress == other.transitionProgress
+            transitionProgress == other.transitionProgress &&
+            hasBitmapPixelEffects == other.hasBitmapPixelEffects
     }
 
     override fun hashCode(): Int = clip.id.hashCode() * 31 + sourceTimeMs.hashCode()

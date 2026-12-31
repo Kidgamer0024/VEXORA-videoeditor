@@ -29,14 +29,12 @@ class GpuShaderProgram(
     private var uUseTextureLoc = -1
     private var uOpacityLoc = -1
     private var uWipeProgressLoc = -1
-    private var uExposureScaleLoc = -1
-    private var uContrastLoc = -1
-    private var uSaturationLoc = -1
+    private var uColorMatrixLoc = -1
     private var uColorOffsetLoc = -1
-    private var uChannelScaleLoc = -1
     private var uIsLightLoc = -1
     private var uLightTypeLoc = -1
     private var uLightParamsLoc = -1
+    private val glColorMatrixBuf = FloatArray(16)
 
     private val vertexBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(QUAD_VERTICES.size * 4)
@@ -83,11 +81,8 @@ class GpuShaderProgram(
         uUseTextureLoc = GLES20.glGetUniformLocation(prog, "uUseTexture")
         uOpacityLoc = GLES20.glGetUniformLocation(prog, "uOpacity")
         uWipeProgressLoc = GLES20.glGetUniformLocation(prog, "uWipeProgress")
-        uExposureScaleLoc = GLES20.glGetUniformLocation(prog, "uExposureScale")
-        uContrastLoc = GLES20.glGetUniformLocation(prog, "uContrast")
-        uSaturationLoc = GLES20.glGetUniformLocation(prog, "uSaturation")
+        uColorMatrixLoc = GLES20.glGetUniformLocation(prog, "uColorMatrix")
         uColorOffsetLoc = GLES20.glGetUniformLocation(prog, "uColorOffset")
-        uChannelScaleLoc = GLES20.glGetUniformLocation(prog, "uChannelScale")
         uIsLightLoc = GLES20.glGetUniformLocation(prog, "uIsLight")
         uLightTypeLoc = GLES20.glGetUniformLocation(prog, "uLightType")
         uLightParamsLoc = GLES20.glGetUniformLocation(prog, "uLightParams")
@@ -131,19 +126,28 @@ class GpuShaderProgram(
         GLES20.glUniform1f(uOpacityLoc, opacity.coerceIn(0f, 1f))
         GLES20.glUniform1f(uWipeProgressLoc, wipeProgress.coerceIn(0.01f, 1f))
 
-        // Extract RGB diagonal scales & normalized offsets from the 4x5 ColorMatrix
-        val rScale = colorMatrixValues.getOrElse(0) { 1f }
-        val gScale = colorMatrixValues.getOrElse(6) { 1f }
-        val bScale = colorMatrixValues.getOrElse(12) { 1f }
-        val rOff = colorMatrixValues.getOrElse(4) { 0f } / 255f
-        val gOff = colorMatrixValues.getOrElse(9) { 0f } / 255f
-        val bOff = colorMatrixValues.getOrElse(14) { 0f } / 255f
-
-        GLES20.glUniform1f(uExposureScaleLoc, 1f)
-        GLES20.glUniform1f(uContrastLoc, 1f)
-        GLES20.glUniform1f(uSaturationLoc, saturation.coerceIn(0f, 2.5f))
-        GLES20.glUniform3f(uChannelScaleLoc, rScale, gScale, bScale)
-        GLES20.glUniform3f(uColorOffsetLoc, rOff, gOff, bOff)
+        // Transpose row-major 4x5 Android ColorMatrix into column-major GLSL mat4 + normalized offset vec4.
+        // ColorGradingCompositor already bakes saturation into colorMatrixValues, avoiding double-saturation.
+        @Suppress("UNUSED_VARIABLE")
+        val unusedSat = saturation
+        if (colorMatrixValues.size >= 20) {
+            for (row in 0 until 4) {
+                val rOff = row * 5
+                for (col in 0 until 4) {
+                    val v = colorMatrixValues[rOff + col]
+                    glColorMatrixBuf[col * 4 + row] = if (v.isFinite()) v else if (row == col) 1f else 0f
+                }
+            }
+            val rOff = colorMatrixValues[4].let { if (it.isFinite()) it / 255f else 0f }
+            val gOff = colorMatrixValues[9].let { if (it.isFinite()) it / 255f else 0f }
+            val bOff = colorMatrixValues[14].let { if (it.isFinite()) it / 255f else 0f }
+            val aOff = colorMatrixValues[19].let { if (it.isFinite()) it / 255f else 0f }
+            GLES20.glUniformMatrix4fv(uColorMatrixLoc, 1, false, glColorMatrixBuf, 0)
+            GLES20.glUniform4f(uColorOffsetLoc, rOff, gOff, bOff, aOff)
+        } else {
+            GLES20.glUniformMatrix4fv(uColorMatrixLoc, 1, false, IDENTITY_MATRIX, 0)
+            GLES20.glUniform4f(uColorOffsetLoc, 0f, 0f, 0f, 0f)
+        }
 
         GLES20.glUniform1f(uIsLightLoc, if (isLight) 1f else 0f)
         GLES20.glUniform1i(uLightTypeLoc, lightTypeIndex)
@@ -222,11 +226,8 @@ class GpuShaderProgram(
             uniform float uUseTexture;
             uniform float uOpacity;
             uniform float uWipeProgress;
-            uniform float uExposureScale;
-            uniform float uContrast;
-            uniform float uSaturation;
-            uniform vec3 uChannelScale;
-            uniform vec3 uColorOffset;
+            uniform mat4 uColorMatrix;
+            uniform vec4 uColorOffset;
             uniform float uIsLight;
             uniform int uLightType;
             uniform vec4 uLightParams;
@@ -284,13 +285,10 @@ class GpuShaderProgram(
 
                 vec4 base = (uUseTexture > 0.5) ? texture2D(uTexture, vTexCoord) : uSolidColor;
                 vec3 rgb = (uUseTexture > 0.5 && base.a > 0.001) ? (base.rgb / base.a) : base.rgb;
-                rgb = rgb * uExposureScale;
-                rgb = (rgb - 0.5) * uContrast + 0.5;
-                rgb = clamp(rgb * uChannelScale + uColorOffset, 0.0, 1.0);
-                float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
-                rgb = clamp(mix(vec3(luma), rgb, uSaturation), 0.0, 1.0);
-                float outAlpha = clamp(base.a * uOpacity, 0.0, 1.0);
-                gl_FragColor = vec4(rgb * outAlpha, outAlpha);
+                vec4 transformed = uColorMatrix * vec4(rgb, base.a) + uColorOffset;
+                vec3 outRgb = clamp(transformed.rgb, 0.0, 1.0);
+                float outAlpha = clamp(transformed.a * uOpacity, 0.0, 1.0);
+                gl_FragColor = vec4(outRgb * outAlpha, outAlpha);
             }
         """
 

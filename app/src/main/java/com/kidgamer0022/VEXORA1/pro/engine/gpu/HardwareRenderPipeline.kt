@@ -355,7 +355,8 @@ class HardwareRenderPipeline {
 
             var (colorFilter, matrixVals) = getCachedColorFilterEntry(clipGrading)
 
-            var hasAdjustmentAbove = false
+            val clipLocalMs = (currentTimeMs - clip.startTimeMs).coerceAtLeast(0L)
+            val adjEffects = mutableListOf<com.kidgamer0022.VEXORA1.pro.model.VideoEffect>()
             if (clip.type != ClipType.ADJUSTMENT && clip.type != ClipType.AUDIO && clip.type != ClipType.NULL_OBJECT) {
                 for (upperIdx in (candidateIdx + 1) until orderedCandidates.size) {
                     val adjClip = orderedCandidates[upperIdx].clip
@@ -366,31 +367,48 @@ class HardwareRenderPipeline {
                     val adjGrade = KeyframeEvaluator.evaluateColorGrading(adjClip, defaultGrading, currentTimeMs)
                     val adjStrength = (adjT.opacity * adjGrade.opacity).coerceIn(0f, 1f)
                     if (adjStrength <= 0.004f) continue
-                    hasAdjustmentAbove = true
                     if (adjGrade != defaultGrading) {
                         val adjMatrix = ColorGradingCompositor.createWeightedColorMatrix(adjGrade, adjStrength)
                         matrixVals = EffectCompositor.combineColorMatrices(matrixVals, adjMatrix) ?: matrixVals
                         colorFilter = ColorFilter.colorMatrix(ColorMatrix(matrixVals))
                     }
+                    val adjLocalMs = (currentTimeMs - adjClip.startTimeMs)
+                        .coerceIn(0L, adjClip.durationMs.coerceAtLeast(1L))
+                    adjClip.effects.filter { it.isEnabled }.forEach { fx ->
+                        val evalAdj = fx.evaluateAt(adjLocalMs)
+                        adjEffects.add(evalAdj.copy(intensity = evalAdj.intensity * adjStrength))
+                    }
                 }
             }
+            val effectiveEffects = if (adjEffects.isEmpty()) clip.effects else clip.effects + adjEffects
+            val fxModProbe = if (effectiveEffects.any { it.isEnabled }) {
+                EffectCompositor.evaluateClipModulation(
+                    effects = effectiveEffects,
+                    clipLocalMs = clipLocalMs,
+                    globalTimeMs = currentTimeMs,
+                    canvasW = 1080f,
+                    canvasH = 1920f,
+                    scaleRef = 1f
+                )
+            } else null
+            val needsBitmapPixelFx = fxModProbe != null && requiresBitmapPixelEffects(fxModProbe)
 
             val (velDx, velDy) = KeyframeEvaluator.evaluateClipVelocityDelta(clip, project, currentTimeMs)
             val sourceTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, currentTimeMs)
 
-            // Contiguous bottom layers (VIDEO_SAMPLE, COLOR_BG, LIGHT) without masks/effects/motion-blur
-            // can execute purely on the GLES20 surface pass while preserving exact z-order.
+            // Contiguous bottom layers (VIDEO_SAMPLE, COLOR_BG) without masks/chroma-key/motion-blur
+            // stay renderable on GLES20 even when effects are applied: overlay/color/transform effects
+            // execute directly on GL + Compose overlay, and bitmap pixel effects gracefully keep GL alive
+            // as a fallback until (and only if) a decoded CPU bitmap is available.
             val eligibleForGl = !encounteredComposeOnlyLayer &&
-                !hasAdjustmentAbove &&
                 _hardwareAccelerationEnabled.value &&
                 glSurfaceAttached &&
                 (clip.type == ClipType.VIDEO_SAMPLE || clip.type == ClipType.COLOR_BG) &&
                 clip.chromaKey?.enabled != true &&
                 clip.masks.isEmpty() &&
-                clip.effects.none { it.isEnabled } &&
                 !(clip.motionBlur.enabled && (abs(velDx) > 0.4f || abs(velDy) > 0.4f))
 
-            if (!eligibleForGl) {
+            if (!eligibleForGl || needsBitmapPixelFx) {
                 encounteredComposeOnlyLayer = true
             }
 
@@ -414,7 +432,9 @@ class HardwareRenderPipeline {
                     motionBlurVelDx = velDx,
                     motionBlurVelDy = velDy,
                     sourceTimeMs = sourceTimeMs,
-                    isRenderableByGlBasePass = eligibleForGl
+                    isRenderableByGlBasePass = eligibleForGl,
+                    effectiveEffects = effectiveEffects,
+                    hasBitmapPixelEffects = needsBitmapPixelFx
                 )
             )
         }
@@ -619,8 +639,10 @@ class HardwareRenderPipeline {
                     knownVideoUris.remove(targetUri)
                 }
 
-                // Zero-copy OES path handles forward base-pass videos directly on GL hardware without CPU readback.
+                // Zero-copy OES path handles forward base-pass videos directly on GL hardware without CPU readback,
+                // unless a bitmap pixel-buffer effect (blur/bloom/warp/pixelate/edge/mirror/rgb-split/glitch/3D/copy-bg) needs CPU pixels.
                 val handledByOes = layer.isRenderableByGlBasePass &&
+                    !layer.hasBitmapPixelEffects &&
                     isVid &&
                     !clip.isReversed &&
                     clip.speedRampPoints.isEmpty() &&
@@ -786,5 +808,23 @@ class HardwareRenderPipeline {
     fun release() {
         synchronized(decodedResourceImageCache) { decodedResourceImageCache.evictAll() }
         colorFilterCache.evictAll()
+    }
+
+    companion object {
+        fun requiresBitmapPixelEffects(mod: com.kidgamer0022.VEXORA1.pro.engine.EffectClipModulation): Boolean {
+            return mod.blurPassRadiusPx > 0.6f ||
+                mod.bloomIntensity > 0.01f ||
+                mod.motionBlurDistancePx > 0.6f ||
+                mod.motionBlurPasses.isNotEmpty() ||
+                mod.radialBlurZoomStrength > 0.005f ||
+                mod.rgbSplitPx > 0.5f ||
+                mod.glitchSlices.isNotEmpty() ||
+                (mod.mirrorSpec != null && mod.mirrorSpec.intensity > 0.01f) ||
+                mod.pixelateBlockPx >= 2.5f ||
+                mod.meshWarp?.isActive == true ||
+                mod.edgeGlow != null ||
+                mod.depth3d != null ||
+                mod.copyBackground != null
+        }
     }
 }

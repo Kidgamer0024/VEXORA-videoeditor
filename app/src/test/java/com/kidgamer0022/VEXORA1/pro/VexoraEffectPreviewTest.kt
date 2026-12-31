@@ -1,18 +1,23 @@
 package com.kidgamer0022.VEXORA1.pro
 
 import android.graphics.Bitmap
+import com.kidgamer0022.VEXORA1.pro.engine.EffectCompositor
 import com.kidgamer0022.VEXORA1.pro.engine.gpu.GpuTexturePool
 import com.kidgamer0022.VEXORA1.pro.engine.gpu.HardwareRenderPipeline
 import com.kidgamer0022.VEXORA1.pro.engine.gpu.PreviewRenderScale
+import com.kidgamer0022.VEXORA1.pro.engine.gpu.SequentialVideoDecoder
 import com.kidgamer0022.VEXORA1.pro.model.ClipItem
 import com.kidgamer0022.VEXORA1.pro.model.ClipType
+import com.kidgamer0022.VEXORA1.pro.model.EffectKernel
 import com.kidgamer0022.VEXORA1.pro.model.EffectType
 import com.kidgamer0022.VEXORA1.pro.model.Project
 import com.kidgamer0022.VEXORA1.pro.model.Track
 import com.kidgamer0022.VEXORA1.pro.model.TrackType
 import com.kidgamer0022.VEXORA1.pro.model.VideoEffect
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +29,7 @@ import org.robolectric.annotation.Config
 class VexoraEffectPreviewTest {
 
     @Test
-    fun videoClipWithEffectSwitchesOffGlBasePassAndResolvesHalfScalePlaybackFrame() {
+    fun videoClipWithEffectKeepsGlBasePassFallbackAndResolvesHalfScalePlaybackFrame() {
         val pipeline = HardwareRenderPipeline()
         pipeline.markGlSurfaceState(true)
 
@@ -46,7 +51,9 @@ class VexoraEffectPreviewTest {
         )
 
         val planNoFx = pipeline.buildFramePlan(projectWithoutFx, currentTimeMs = 500L, selectedClipId = null)
-        assertTrue(planNoFx.layers.single().isRenderableByGlBasePass)
+        val layerNoFx = planNoFx.layers.single()
+        assertTrue(layerNoFx.isRenderableByGlBasePass)
+        assertFalse(layerNoFx.hasBitmapPixelEffects)
 
         val fxClip = cleanClip.copy(
             effects = listOf(VideoEffect(type = EffectType.GLOW, isEnabled = true, intensity = 0.7f))
@@ -55,7 +62,9 @@ class VexoraEffectPreviewTest {
             tracks = listOf(Track(id = "track_v1", name = "Main Video", type = TrackType.MAIN_VIDEO, clips = listOf(fxClip)))
         )
         val planWithFx = pipeline.buildFramePlan(projectWithFx, currentTimeMs = 500L, selectedClipId = "clip_fx_test")
-        assertFalse(planWithFx.layers.single().isRenderableByGlBasePass)
+        val layerWithFx = planWithFx.layers.single()
+        assertTrue("GL base pass must remain eligible as fallback until a CPU bitmap is cached", layerWithFx.isRenderableByGlBasePass)
+        assertTrue("GLOW must flag hasBitmapPixelEffects for IO CPU decode", layerWithFx.hasBitmapPixelEffects)
 
         // Simulate playback decode path storing frame at HALF scale while previewRenderScale is FULL
         val halfBmp = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888)
@@ -180,5 +189,149 @@ class VexoraEffectPreviewTest {
         pipeline.endOesRelease()
         waiter.join(500L)
         assertTrue("IO decode must wake immediately once OES pass clears and release finishes", completed.get())
+    }
+
+    @Test
+    fun overlayColorAndTransformEffectsStayPureGlWithoutBitmapPixelFlag() {
+        val pipeline = HardwareRenderPipeline()
+        pipeline.markGlSurfaceState(true)
+        val uri = "content://test/non_pixel_fx_${System.nanoTime()}.mp4"
+
+        val nonPixelKernels = listOf(
+            EffectKernel.SCANLINES,
+            EffectKernel.NIGHT_VISION,
+            EffectKernel.DUOTONE_GRADE,
+            EffectKernel.CAMERA_SHAKE,
+            EffectKernel.VIGNETTE
+        )
+        for (kernel in nonPixelKernels) {
+            val clip = ClipItem(
+                id = "clip_${kernel.name}",
+                trackId = "track_v1",
+                title = "Video",
+                type = ClipType.VIDEO_SAMPLE,
+                mediaUri = uri,
+                startTimeMs = 0L,
+                durationMs = 4000L,
+                effects = listOf(
+                    VideoEffect(
+                        type = kernel.toLegacyEffectType(),
+                        kernel = kernel,
+                        isEnabled = true,
+                        intensity = 0.75f
+                    )
+                )
+            )
+            val project = Project(
+                id = "proj_${kernel.name}",
+                title = "FX Test",
+                durationMs = 5000L,
+                tracks = listOf(Track(id = "track_v1", name = "Main Video", type = TrackType.MAIN_VIDEO, clips = listOf(clip)))
+            )
+            val layer = pipeline.buildFramePlan(project, currentTimeMs = 500L, selectedClipId = null).layers.single()
+            assertTrue("Expected GL base pass enabled for $kernel", layer.isRenderableByGlBasePass)
+            assertFalse("Expected hasBitmapPixelEffects=false for $kernel", layer.hasBitmapPixelEffects)
+        }
+    }
+
+    @Test
+    fun bitmapPixelEffectsFlagDecodeWhileKeepingGlBasePassFallback() {
+        val pipeline = HardwareRenderPipeline()
+        pipeline.markGlSurfaceState(true)
+        val uri = "content://test/pixel_fx_${System.nanoTime()}.mp4"
+
+        val pixelKernels = listOf(
+            EffectKernel.GAUSSIAN_BLUR,
+            EffectKernel.GLOW,
+            EffectKernel.WAVE_WARP,
+            EffectKernel.PIXELATE,
+            EffectKernel.NEON_EDGES,
+            EffectKernel.CHROMATIC_ABERRATION,
+            EffectKernel.GLITCH_BLOCK,
+            EffectKernel.MIRROR_SPLIT,
+            EffectKernel.DEPTH_3D_EXTRUDE,
+            EffectKernel.COPY_BACKGROUND
+        )
+        for (kernel in pixelKernels) {
+            val clip = ClipItem(
+                id = "clip_${kernel.name}",
+                trackId = "track_v1",
+                title = "Video",
+                type = ClipType.VIDEO_SAMPLE,
+                mediaUri = uri,
+                startTimeMs = 0L,
+                durationMs = 4000L,
+                effects = listOf(
+                    VideoEffect(
+                        type = kernel.toLegacyEffectType(),
+                        kernel = kernel,
+                        isEnabled = true,
+                        intensity = 0.8f
+                    )
+                )
+            )
+            val project = Project(
+                id = "proj_${kernel.name}",
+                title = "FX Test",
+                durationMs = 5000L,
+                tracks = listOf(Track(id = "track_v1", name = "Main Video", type = TrackType.MAIN_VIDEO, clips = listOf(clip)))
+            )
+            val layer = pipeline.buildFramePlan(project, currentTimeMs = 500L, selectedClipId = null).layers.single()
+            assertTrue("Expected GL base pass fallback enabled for $kernel", layer.isRenderableByGlBasePass)
+            assertTrue("Expected hasBitmapPixelEffects=true for $kernel", layer.hasBitmapPixelEffects)
+        }
+    }
+
+    @Test
+    fun resolveDirectPathHandlesFileUrisAndBarePathsOnly() {
+        assertEquals(
+            "/storage/emulated/0/DCIM/sample.mp4",
+            SequentialVideoDecoder.resolveDirectPath("file:///storage/emulated/0/DCIM/sample.mp4")
+        )
+        assertEquals(
+            "/storage/emulated/0/Movies/raw.mp4",
+            SequentialVideoDecoder.resolveDirectPath("/storage/emulated/0/Movies/raw.mp4")
+        )
+        assertNull(SequentialVideoDecoder.resolveDirectPath("content://media/external/video/media/42"))
+        assertNull(SequentialVideoDecoder.resolveDirectPath(""))
+    }
+
+    @Test
+    fun evaluateClipModulationProducesFiniteValuesForAllEffectKernels() {
+        for (kernel in EffectKernel.entries) {
+            val fx = VideoEffect(
+                type = kernel.toLegacyEffectType(),
+                kernel = kernel,
+                isEnabled = true,
+                intensity = 0.85f,
+                speed = 1.2f,
+                paramA = 0.7f,
+                paramB = 0.4f,
+                paramC = 0.6f
+            )
+            val mod = EffectCompositor.evaluateClipModulation(
+                effects = listOf(fx),
+                clipLocalMs = 650L,
+                globalTimeMs = 1250L,
+                canvasW = 1080f,
+                canvasH = 1920f,
+                scaleRef = 1f
+            )
+            assertTrue("offsetX not finite for $kernel", mod.offsetX.isFinite())
+            assertTrue("offsetY not finite for $kernel", mod.offsetY.isFinite())
+            assertTrue("scaleXMult not finite for $kernel", mod.scaleXMult.isFinite())
+            assertTrue("scaleYMult not finite for $kernel", mod.scaleYMult.isFinite())
+            assertTrue("rotationDeg not finite for $kernel", mod.rotationDeg.isFinite())
+            assertTrue("skewXDeg not finite for $kernel", mod.skewXDeg.isFinite())
+            assertTrue("blurPassRadiusPx not finite for $kernel", mod.blurPassRadiusPx.isFinite())
+            assertTrue("bloomIntensity not finite for $kernel", mod.bloomIntensity.isFinite())
+            assertTrue("motionBlurDistancePx not finite for $kernel", mod.motionBlurDistancePx.isFinite())
+            assertTrue("radialBlurZoomStrength not finite for $kernel", mod.radialBlurZoomStrength.isFinite())
+            assertTrue("rgbSplitPx not finite for $kernel", mod.rgbSplitPx.isFinite())
+            assertTrue("pixelateBlockPx not finite for $kernel", mod.pixelateBlockPx.isFinite())
+            mod.combinedColorMatrix?.forEachIndexed { idx, value ->
+                assertTrue("colorMatrix[$idx] not finite for $kernel", value.isFinite())
+            }
+        }
     }
 }

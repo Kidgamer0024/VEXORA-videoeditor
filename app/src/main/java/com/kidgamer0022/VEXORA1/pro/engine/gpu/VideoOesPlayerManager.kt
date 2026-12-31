@@ -14,6 +14,7 @@ import android.os.HandlerThread
 import android.view.Surface
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -74,6 +75,7 @@ class VideoOesPlayerManager(
     }
 
     private val slots = ConcurrentHashMap<String, OesSlot>()
+    private val pendingDeleteTexIds = ConcurrentLinkedQueue<Int>()
 
     // Pre-flip V for GL_TEXTURE_EXTERNAL_OES because GpuTimelineRenderer uses top-down orthoM (+h/2 bottom, -h/2 top).
     // Multiplying stMatrix * FLIP_V_MATRIX converts v=0 (top of quad) -> v_gl=1 -> stMatrix maps to top row of SurfaceTexture.
@@ -154,9 +156,19 @@ class VideoOesPlayerManager(
     }
 
     fun retainOnlyKeys(activeKeys: Set<String>) {
+        drainPendingDeleteTextures()
         val toRemove = slots.keys.filter { it !in activeKeys }
         toRemove.forEach { key ->
             releaseSlotOnGlThread(slots.remove(key))
+        }
+    }
+
+    private fun drainPendingDeleteTextures() {
+        while (true) {
+            val texId = pendingDeleteTexIds.poll() ?: break
+            if (texId != 0) {
+                runCatching { GLES20.glDeleteTextures(1, intArrayOf(texId), 0) }
+            }
         }
     }
 
@@ -164,8 +176,9 @@ class VideoOesPlayerManager(
         released = true
         val keys = slots.keys.toList()
         keys.forEach { key ->
-            releaseSlotOnGlThread(slots.remove(key))
+            releaseSlotOnGlThread(slots.remove(key), synchronous = true)
         }
+        drainPendingDeleteTextures()
         runCatching { controlExecutor.shutdownNow() }
         runCatching { callbackThread.quitSafely() }
     }
@@ -417,34 +430,46 @@ class VideoOesPlayerManager(
         }
     }
 
-    private fun releaseSlotOnGlThread(slot: OesSlot?) {
+    private fun releaseSlotOnGlThread(slot: OesSlot?, synchronous: Boolean = false) {
         if (slot == null) return
         pipeline.markOesActive(slot.uriString, false)
         val mp = slot.player
         slot.player = null
+        val surface = slot.surface
+        val st = slot.surfaceTexture
+        val texId = slot.oesTexId
         if (mp != null) {
             pipeline.beginOesRelease()
-            runCatching {
-                controlExecutor.execute {
-                    try {
-                        runCatching { if (mp.isPlaying) mp.stop() }
-                        runCatching { mp.release() }
-                    } finally {
-                        pipeline.endOesRelease()
-                    }
-                }
-            }.onFailure {
+            val releaseWork = Runnable {
                 try {
+                    runCatching { if (mp.isPlaying) mp.stop() }
+                    runCatching { mp.setSurface(null) }
                     runCatching { mp.release() }
+                    runCatching { surface.release() }
+                    runCatching { st.release() }
+                    if (texId != 0) {
+                        if (synchronous) {
+                            runCatching { GLES20.glDeleteTextures(1, intArrayOf(texId), 0) }
+                        } else {
+                            pendingDeleteTexIds.add(texId)
+                        }
+                    }
                 } finally {
                     pipeline.endOesRelease()
                 }
             }
-        }
-        runCatching { slot.surface.release() }
-        runCatching { slot.surfaceTexture.release() }
-        if (slot.oesTexId != 0) {
-            runCatching { GLES20.glDeleteTextures(1, intArrayOf(slot.oesTexId), 0) }
+            if (synchronous) {
+                releaseWork.run()
+            } else {
+                runCatching { controlExecutor.execute(releaseWork) }
+                    .onFailure { releaseWork.run() }
+            }
+        } else {
+            runCatching { surface.release() }
+            runCatching { st.release() }
+            if (texId != 0) {
+                runCatching { GLES20.glDeleteTextures(1, intArrayOf(texId), 0) }
+            }
         }
     }
 

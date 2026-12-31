@@ -74,8 +74,9 @@ object SequentialVideoDecoder {
         val extractor = MediaExtractor()
         return try {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == "file" && uri.path != null) {
-                extractor.setDataSource(uri.path!!)
+            val directPath = resolveDirectPath(uriString, uri)
+            if (directPath != null) {
+                extractor.setDataSource(directPath)
             } else {
                 extractor.setDataSource(appCtx, uri, null)
             }
@@ -106,8 +107,9 @@ object SequentialVideoDecoder {
             if (durationUs <= 0L || width <= 0 || height <= 0 || fps <= 0f) {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    if (uri.scheme == "file" && uri.path != null) {
-                        retriever.setDataSource(uri.path)
+                    val directPath = resolveDirectPath(uriString, uri)
+                    if (directPath != null) {
+                        retriever.setDataSource(directPath)
                     } else {
                         retriever.setDataSource(appCtx, uri)
                     }
@@ -196,6 +198,12 @@ object SequentialVideoDecoder {
         val keys = sessions.keys.toList()
         keys.forEach { key -> sessions.remove(key)?.close() }
         metadataCache.clear()
+    }
+
+    internal fun resolveDirectPath(uriString: String, uri: Uri = Uri.parse(uriString)): String? = when {
+        uri.scheme == "file" && !uri.path.isNullOrBlank() -> uri.path
+        uri.scheme == null && uriString.startsWith("/") -> uriString
+        else -> null
     }
 
     private fun readFormatFrameRate(format: MediaFormat): Float {
@@ -341,8 +349,9 @@ object SequentialVideoDecoder {
 
                 val ext = MediaExtractor()
                 val uri = Uri.parse(uriString)
-                if (uri.scheme == "file" && uri.path != null) {
-                    ext.setDataSource(uri.path!!)
+                val directPath = resolveDirectPath(uriString, uri)
+                if (directPath != null) {
+                    ext.setDataSource(directPath)
                 } else {
                     ext.setDataSource(context, uri, null)
                 }
@@ -559,8 +568,10 @@ object SequentialVideoDecoder {
                 }
                 frameAvailable = false
             }
-            st.updateTexImage()
-            return true
+            return runCatching {
+                st.updateTexImage()
+                true
+            }.getOrDefault(false)
         }
 
         private fun readFboBitmap(st: SurfaceTexture, outW: Int, outH: Int): Bitmap? {

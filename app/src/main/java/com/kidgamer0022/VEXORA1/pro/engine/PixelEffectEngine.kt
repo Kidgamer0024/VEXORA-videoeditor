@@ -406,8 +406,16 @@ object PixelEffectEngine {
             src
         } else {
             val tmp = Bitmap.createScaledBitmap(src, w, h, true)
-            if (tmp.config == Bitmap.Config.ARGB_8888) tmp else tmp.copy(Bitmap.Config.ARGB_8888, false).also {
-                if (tmp !== src) tmp.recycle()
+            if (tmp.config == Bitmap.Config.ARGB_8888) {
+                tmp
+            } else {
+                val copied = tmp.copy(Bitmap.Config.ARGB_8888, false)
+                if (copied != null) {
+                    if (tmp !== src) tmp.recycle()
+                    copied
+                } else {
+                    tmp
+                }
             }
         }
 
